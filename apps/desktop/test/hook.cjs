@@ -25,4 +25,15 @@ app.whenReady().then(() => {
           !(reddit && url.protocol === "https:" && globalThis.openRelayFixturesReady),
       });
     });
+  // The link viewer's pages: only example.com, which the test answers itself.
+  session
+    .fromPartition("persist:openrelay-links")
+    .webRequest.onBeforeRequest((details, callback) => {
+      const url = new URL(details.url);
+      callback({
+        cancel:
+          !["chrome-error:", "data:", "blob:"].includes(url.protocol) &&
+          !(url.hostname === "example.com" && globalThis.openRelayFixturesReady),
+      });
+    });
 });

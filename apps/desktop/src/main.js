@@ -10,6 +10,7 @@ import {
   protocol,
   session,
   shell,
+  WebContentsView,
   webContents,
 } from "electron";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -20,6 +21,8 @@ const READER_ORIGIN = "openrelay://reader";
 /** The reader without Reddit, showing the posts saved for offline reading. */
 const OFFLINE_URL = READER_ORIGIN + "/reader.html#offline";
 const PARTITION = "persist:openrelay";
+/** Other sites' pages opened in the app: their own session, without Reddit's cookies. */
+const LINKS_PARTITION = "persist:openrelay-links";
 const REDDIT_ORIGINS = new Set([
   "https://www.reddit.com",
   "https://old.reddit.com",
@@ -97,6 +100,28 @@ const isInstance = (value) => {
 /** A site OpenRelay reads: Reddit, or an added Lemmy instance. */
 const isSite = (value) => isReddit(value) || isInstance(value);
 
+/**
+ * The reader's prefs (`prefs` in its storage), for the two the app acts on:
+ * whether other sites' links open in the app (`linksInApp`, on unless turned
+ * off) and the theme for the link viewer's bar.
+ */
+const PREFS_KEY = "openrelay:prefs";
+let linkPrefs = { inApp: true, theme: "system" };
+const setPrefs = (prefs) => {
+  const value = prefs && typeof prefs === "object" ? prefs : {};
+  linkPrefs = {
+    inApp: value.linksInApp !== false,
+    theme: ["light", "dark", "black"].includes(value.theme) ? value.theme : "system",
+  };
+};
+const isWeb = (value) => {
+  try {
+    return ["https:", "http:"].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+};
+
 const openExternal = (value) => {
   try {
     if (["https:", "http:"].includes(new URL(value).protocol))
@@ -123,6 +148,7 @@ const loadStore = () =>
     .catch(() => ({}))
     .then((data) => {
       setInstances(data[INSTANCES_KEY]);
+      setPrefs(data[PREFS_KEY]);
       return data;
     }));
 const saveStore = (data) =>
@@ -160,6 +186,7 @@ ipcMain.handle("openrelay:storage-set", async (event, items) => {
     changes[key] = { newValue: value };
   }
   setInstances(data[INSTANCES_KEY]);
+  setPrefs(data[PREFS_KEY]);
   await saveStore(data);
   broadcast(frame, changes);
 });
@@ -173,6 +200,7 @@ ipcMain.handle("openrelay:storage-remove", async (event, keys) => {
     changes[key] = {};
   }
   setInstances(data[INSTANCES_KEY]);
+  setPrefs(data[PREFS_KEY]);
   await saveStore(data);
   broadcast(frame, changes);
 });
@@ -426,6 +454,16 @@ function setUpSession() {
   });
 }
 
+function setUpLinksSession() {
+  const ses = session.fromPartition(LINKS_PARTITION);
+  // Other sites get fullscreen (videos) and copying, and nothing else.
+  const allowed = new Set(["clipboard-sanitized-write", "fullscreen"]);
+  ses.setPermissionRequestHandler((_contents, permission, callback) =>
+    callback(allowed.has(permission)),
+  );
+  ses.setPermissionCheckHandler((_contents, permission) => allowed.has(permission));
+}
+
 function createWindow(url = "https://www.reddit.com/") {
   const window = new BrowserWindow({
     width: 1280,
@@ -447,22 +485,170 @@ function createWindow(url = "https://www.reddit.com/") {
   window.webContents.on("did-fail-load", (_event, code, _text, failed, isMainFrame) => {
     if (isMainFrame && code !== -3 && isSite(failed)) void window.loadURL(OFFLINE_URL);
   });
+  window.once("closed", () => closeLink(window));
   void window.loadURL(url);
   return window;
 }
 
+// The link viewer: another site's page over the window's reader, as Relay
+// opens links in a Custom Tab, with a bar (link-bar.html) to go back, open
+// the page in the system browser or close it. The page gets its own session,
+// no preload and no app IPC; the bar talks to this process only through
+// `openrelay:link-bar`.
+const BAR_HEIGHT = 44;
+/** The open viewer of each window. */
+const linkViewers = new WeakMap();
+/** Every link viewer's web contents (page and bar), which the app's own rules skip. */
+const linkContents = new WeakSet();
+
+function closeLink(window) {
+  const viewer = linkViewers.get(window);
+  if (!viewer) return;
+  linkViewers.delete(window);
+  if (!window.isDestroyed()) {
+    window.off("resize", viewer.layout);
+    window.off("app-command", viewer.onCommand);
+    window.contentView.removeChildView(viewer.page);
+    window.contentView.removeChildView(viewer.bar);
+    window.webContents.focus();
+  }
+  viewer.page.webContents.close();
+  viewer.bar.webContents.close();
+}
+
+function openLink(window, url) {
+  if (!window || window.isDestroyed()) return openExternal(url);
+  const open = linkViewers.get(window);
+  if (open) {
+    void open.page.webContents.loadURL(url);
+    return;
+  }
+  const isolated = { sandbox: true, contextIsolation: true, nodeIntegration: false };
+  const bar = new WebContentsView({
+    webPreferences: { ...isolated, preload: join(import.meta.dirname, "link-bar.cjs") },
+  });
+  const page = new WebContentsView({
+    webPreferences: { ...isolated, partition: LINKS_PARTITION },
+  });
+  linkContents.add(bar.webContents);
+  linkContents.add(page.webContents);
+  const pageContents = page.webContents;
+  let fullScreen = false;
+  const layout = () => {
+    const { width, height } = window.getContentBounds();
+    const top = fullScreen ? 0 : BAR_HEIGHT;
+    bar.setVisible(!fullScreen);
+    bar.setBounds({ x: 0, y: 0, width, height: BAR_HEIGHT });
+    page.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) });
+  };
+  const back = () => {
+    if (pageContents.navigationHistory.canGoBack()) pageContents.navigationHistory.goBack();
+    else closeLink(window);
+  };
+  // The mouse's back button (Windows).
+  const onCommand = (event, command) => {
+    if (command !== "browser-backward") return;
+    event.preventDefault();
+    back();
+  };
+  linkViewers.set(window, { bar, page, layout, onCommand, back });
+
+  const sendState = () => {
+    if (bar.webContents.isDestroyed() || pageContents.isDestroyed()) return;
+    bar.webContents.send("openrelay:link-state", {
+      title: pageContents.getTitle(),
+      url: pageContents.getURL(),
+      canGoForward: pageContents.navigationHistory.canGoForward(),
+      loading: pageContents.isLoading(),
+    });
+  };
+  for (const name of [
+    "did-start-loading",
+    "did-stop-loading",
+    "did-navigate",
+    "did-navigate-in-page",
+    "page-title-updated",
+  ])
+    pageContents.on(name, sendState);
+  bar.webContents.on("did-finish-load", sendState);
+  pageContents.on("enter-html-full-screen", () => {
+    fullScreen = true;
+    layout();
+  });
+  pageContents.on("leave-html-full-screen", () => {
+    fullScreen = false;
+    layout();
+  });
+  // Its links stay in it; Reddit's and the instances' go to an app window.
+  pageContents.setWindowOpenHandler(({ url }) => {
+    if (isSite(url)) createWindow(url);
+    else if (isWeb(url)) void pageContents.loadURL(url);
+    return { action: "deny" };
+  });
+  pageContents.on("will-navigate", (event) => {
+    if (isWeb(event.url) && !isSite(event.url)) return;
+    event.preventDefault();
+    if (isSite(event.url)) createWindow(event.url);
+  });
+  pageContents.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown") return;
+    const escape = input.key === "Escape" && !fullScreen;
+    const altBack = input.alt && input.key === "ArrowLeft";
+    if (!escape && !altBack) return;
+    event.preventDefault();
+    if (escape) closeLink(window);
+    else back();
+  });
+
+  window.contentView.addChildView(bar);
+  window.contentView.addChildView(page);
+  layout();
+  window.on("resize", layout);
+  window.on("app-command", onCommand);
+  void bar.webContents.loadFile(join(import.meta.dirname, "link-bar.html"), {
+    query: { theme: linkPrefs.theme },
+  });
+  void pageContents.loadURL(url);
+  pageContents.focus();
+}
+
+ipcMain.on("openrelay:link-bar", (event, action) => {
+  const window = BrowserWindow.fromWebContents(event.sender);
+  const viewer = window && linkViewers.get(window);
+  if (!viewer || viewer.bar.webContents !== event.sender) return;
+  const page = viewer.page.webContents;
+  if (action === "back") viewer.back();
+  else if (action === "forward") page.navigationHistory.goForward();
+  else if (action === "reload") page.reload();
+  else if (action === "stop") page.stop();
+  else if (action === "close") closeLink(window);
+  else if (action === "external") {
+    openExternal(page.getURL());
+    closeLink(window);
+  }
+});
+
+/** Another site's link from the app: in the link viewer, or the system browser. */
+function openOther(contents, url) {
+  if (linkPrefs.inApp && isWeb(url))
+    openLink(BrowserWindow.fromWebContents(contents) ?? BrowserWindow.getFocusedWindow(), url);
+  else openExternal(url);
+}
+
 app.on("web-contents-created", (_event, contents) => {
   // Reddit and instance links (sign-in included) open in another app window,
-  // which shares the session; anything else opens in the system browser.
+  // which shares the session; anything else opens in the link viewer, or the
+  // system browser when the reader's setting says so. The link viewer sets
+  // its own rules.
   contents.setWindowOpenHandler(({ url }) => {
     if (isSite(url)) createWindow(url);
-    else openExternal(url);
+    else openOther(contents, url);
     return { action: "deny" };
   });
   contents.on("will-navigate", (event) => {
-    if (isSite(event.url)) return;
+    if (linkContents.has(contents) || isSite(event.url)) return;
     event.preventDefault();
-    openExternal(event.url);
+    openOther(contents, event.url);
   });
   contents.on("will-attach-webview", (event) => event.preventDefault());
 });
@@ -523,6 +709,7 @@ else {
     // Know the added instances before the first page loads.
     await loadStore();
     setUpSession();
+    setUpLinksSession();
     setUpMenu();
     createWindow();
     app.on("activate", () => {

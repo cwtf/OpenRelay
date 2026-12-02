@@ -70,6 +70,9 @@
   };
   globalThis.openRelayReaderHost = Object.freeze({
     name: "android",
+    // Other sites' links open in a Custom Tab unless the reader's
+    // `linksInApp` pref is off; the app reads it from storage.
+    inAppLinks: true,
     storage: Object.freeze({
       getAll: () => call("storage.getAll"),
       set: (items) => call("storage.set", items).then(() => undefined),

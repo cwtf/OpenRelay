@@ -892,6 +892,7 @@ try {
     [
       "View Sidebar", "View Wiki", "View Rules", "View Mods", "Message Mods",
       "Create Post: Text", "Create Post: Image/Link", "Share",
+      "MuteLeave its posts out of other feeds, only on this device",
     ],
   );
   await app.locator("body").press("Escape");

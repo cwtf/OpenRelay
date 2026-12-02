@@ -184,6 +184,12 @@ export type ReaderHost = {
   instances?: InstanceAccess;
   /** Absent when the host can't switch accounts; the drawer then lists none. */
   accounts?: AccountSessions;
+  /**
+   * The host can show other sites' links inside the app. It reads the
+   * choice from the reader's saved prefs (`linksInApp` under
+   * `openrelay:prefs`) when a link opens; Settings offers it only when set.
+   */
+  inAppLinks?: boolean;
   /** Absent when the host can't notify; Settings then leaves the option out. */
   notifications?: InboxNotifications;
   /**

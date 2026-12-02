@@ -670,6 +670,7 @@ try {
     [
       "View Sidebar", "View Wiki", "View Rules", "View Mods", "Message Mods",
       "Create Post: Text", "Create Post: Image/Link", "Share",
+      "MuteLeave its posts out of other feeds, only on this device",
     ],
   );
   await app.locator("body").press("Escape");
@@ -879,11 +880,90 @@ try {
   await second.waitForTimeout(1000);
   assert.equal(await second.locator("#openrelay-extension").count(), 0);
   await second.close();
+  // Other sites' links open in the link viewer over the reader, on a session
+  // of their own without Reddit's cookies.
+  await electronApp.evaluate(({ session }) =>
+    session
+      .fromPartition("persist:openrelay-links")
+      .protocol.handle("https", (request) =>
+        new Response(
+          "<title>Example page</title><p>" +
+            new URL(request.url).pathname +
+            "</p><p>" +
+            (request.headers.get("cookie") ?? "no cookies") +
+            "</p>",
+          { headers: { "content-type": "text/html" } },
+        ),
+      ),
+  );
+  const linkViews = () =>
+    electronApp.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]
+        .contentView.children.map((view) => view.webContents)
+        .filter((contents) => contents !== BrowserWindow.getAllWindows()[0].webContents)
+        .map((contents) => ({ url: contents.getURL(), title: contents.getTitle() })),
+    );
+  await app.evaluate(() => window.open("https://example.com/page", "_blank", "noopener,noreferrer"));
+  for (let i = 0; i < 50 && !(await linkViews()).some((v) => v.title === "Example page"); i++)
+    await page.waitForTimeout(100);
+  const views = await linkViews();
+  assert.equal(views.length, 2, JSON.stringify(views));
+  assert.ok(views.some((v) => v.url === "https://example.com/page" && v.title === "Example page"));
+  const bar = views.find((v) => v.url.startsWith("file:"));
+  assert.ok(bar, JSON.stringify(views));
+  // The page didn't get Reddit's session cookie.
+  assert.equal(
+    await electronApp.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]
+        .contentView.children.find((view) => view.webContents.getURL().startsWith("https://example.com/"))
+        .webContents.executeJavaScript("document.body.textContent"),
+    ),
+    "/pageno cookies",
+  );
+  // The bar shows the title and closes the viewer.
+  const barText = () =>
+    electronApp.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]
+        .contentView.children.find((view) => view.webContents.getURL().startsWith("file:"))
+        .webContents.executeJavaScript(
+          "document.getElementById('title').textContent + ' | ' + document.getElementById('host').textContent",
+        ),
+    );
+  for (let i = 0; i < 20 && (await barText()) !== "Example page | example.com"; i++)
+    await page.waitForTimeout(100);
+  assert.equal(await barText(), "Example page | example.com");
+  await electronApp.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]
+      .contentView.children.find((view) => view.webContents.getURL().startsWith("file:"))
+      .webContents.executeJavaScript("document.getElementById('close').click()"),
+  );
+  await page.waitForTimeout(300);
+  assert.deepEqual(await linkViews(), []);
+  assert.deepEqual(await electronApp.evaluate(() => globalThis.externalUrls), []);
+  // With Settings' "Open links in the app" off, they go to the system browser.
+  const savedPrefs = await app.evaluate(async () =>
+    (await globalThis.openRelayReaderHost.storage.getAll())["openrelay:prefs"] ?? null,
+  );
+  await app.evaluate(
+    (prefs) =>
+      globalThis.openRelayReaderHost.storage.set({
+        "openrelay:prefs": { ...prefs, linksInApp: false },
+      }),
+    savedPrefs,
+  );
   await app.evaluate(() => window.open("https://example.com/page", "_blank", "noopener,noreferrer"));
   await page.waitForTimeout(300);
   assert.deepEqual(await electronApp.evaluate(() => globalThis.externalUrls), [
     "https://example.com/page",
   ]);
+  assert.deepEqual(await linkViews(), []);
+  await app.evaluate(
+    (prefs) =>
+      prefs
+        ? globalThis.openRelayReaderHost.storage.set({ "openrelay:prefs": prefs })
+        : globalThis.openRelayReaderHost.storage.remove(["openrelay:prefs"]),
+    savedPrefs,
+  );
   assert.equal(electronApp.windows().length, 1);
   assert.deepEqual(errors, []);
 

@@ -495,6 +495,18 @@ export const SettingsSheet = ({ onClosed }: { onClosed: () => void }) => {
             onChange={set("giphyGifs")}
           />
 
+          {readerHost().inAppLinks ? (
+            <>
+              <div className="sheet-section">Links</div>
+              <Toggle
+                label="Open links in the app"
+                hint="Off opens them in your browser"
+                value={prefs.linksInApp}
+                onChange={set("linksInApp")}
+              />
+            </>
+          ) : null}
+
           {canSwitchAccounts() ? (
             <>
               <div className="sheet-section">Accounts</div>

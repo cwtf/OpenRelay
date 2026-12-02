@@ -11,6 +11,9 @@ const CONTENT_WORLD = 1001;
 if (location.origin === READER_ORIGIN) {
   contextBridge.exposeInMainWorld("openRelayReaderHost", {
     name: "electron",
+    // Other sites' links open in the main process's link viewer, unless the
+    // reader's `linksInApp` pref is off.
+    inAppLinks: true,
     storage: {
       getAll: () => ipcRenderer.invoke("openrelay:storage-get-all"),
       set: (items) => ipcRenderer.invoke("openrelay:storage-set", items),

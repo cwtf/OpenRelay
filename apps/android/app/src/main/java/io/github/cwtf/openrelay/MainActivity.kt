@@ -37,6 +37,8 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.browser.customtabs.CustomTabColorSchemeParams
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.JavaScriptReplyProxy
@@ -75,6 +77,9 @@ private const val MEDIA_MAX_BYTES = 10 * 1024 * 1024
 
 private fun isReddit(url: Uri) =
     url.scheme == "https" && url.host.let { it == "reddit.com" || it?.endsWith(".reddit.com") == true }
+
+/** The reader's prefs in its storage (`prefs`): the app reads `linksInApp` and `theme`. */
+private const val PREFS_KEY = "openrelay:prefs"
 
 /** The reader's list of Lemmy instances in its storage (`lemmy-instances`). */
 private const val INSTANCES_KEY = "openrelay:lemmy-instances"
@@ -625,11 +630,63 @@ class MainActivity : ComponentActivity() {
         if (isSite(url)) {
             redditView.loadUrl(url.toString())
         } else if (url.scheme == "https" || url.scheme == "http") {
+            val prefs = storage.getObject(PREFS_KEY)
+            if (prefs?.optBoolean("linksInApp", true) != false) openInApp(url, prefs?.optString("theme"))
+            else openInBrowser(url)
+        }
+    }
+
+    private fun openInBrowser(url: Uri) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: ActivityNotFoundException) {
+            Log.w(TAG, "No app to open a link")
+        }
+    }
+
+    /**
+     * Another site's link in a Custom Tab over the app, as Relay opens them,
+     * coloured like the reader's theme. A link an installed app handles
+     * (YouTube's, say) opens in that app instead, as it would from a browser.
+     */
+    private fun openInApp(url: Uri, theme: String?) {
+        if (Build.VERSION.SDK_INT >= 30) {
             try {
-                startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
+                startActivity(
+                    Intent(Intent.ACTION_VIEW, url)
+                        .addCategory(Intent.CATEGORY_BROWSABLE)
+                        .addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER or Intent.FLAG_ACTIVITY_REQUIRE_DEFAULT),
+                )
+                return
             } catch (_: ActivityNotFoundException) {
-                Log.w(TAG, "No app to open a link")
+                // Only browsers handle it: the Custom Tab.
             }
+        }
+        fun colors(color: Int) = CustomTabColorSchemeParams.Builder()
+            .setToolbarColor(color)
+            .setNavigationBarColor(color)
+            .build()
+        val tab = CustomTabsIntent.Builder()
+            .setShowTitle(true)
+            .setShareState(CustomTabsIntent.SHARE_STATE_ON)
+            .setColorSchemeParams(CustomTabsIntent.COLOR_SCHEME_LIGHT, colors(Color.WHITE))
+            .setColorSchemeParams(
+                CustomTabsIntent.COLOR_SCHEME_DARK,
+                colors(Color.parseColor(if (theme == "black") "#0b0c0e" else "#181b1f")),
+            )
+            .setColorScheme(
+                when (theme) {
+                    "light" -> CustomTabsIntent.COLOR_SCHEME_LIGHT
+                    "dark", "black" -> CustomTabsIntent.COLOR_SCHEME_DARK
+                    else -> CustomTabsIntent.COLOR_SCHEME_SYSTEM
+                },
+            )
+            .build()
+        try {
+            // Without a browser that has Custom Tabs, this opens the default browser.
+            tab.launchUrl(this, url)
+        } catch (_: ActivityNotFoundException) {
+            Log.w(TAG, "No app to open a link")
         }
     }
 
@@ -825,6 +882,10 @@ class JsonFileStorage(private val file: File) {
 
     @Synchronized
     fun getAll(): JSONObject = JSONObject(data.toString())
+
+    /** A copy of one object entry, or null. */
+    @Synchronized
+    fun getObject(key: String): JSONObject? = data.optJSONObject(key)?.let { JSONObject(it.toString()) }
 
     @Synchronized
     fun set(items: JSONObject) {

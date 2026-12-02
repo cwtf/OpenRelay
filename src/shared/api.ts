@@ -326,6 +326,12 @@ export type Prefs = {
   offlineVideos: boolean;
   /** How many posts "Save feed for offline" saves at a time. */
   offlineFeedCount: number;
+  /**
+   * Open other sites' links inside the app (a Custom Tab on Android, a view
+   * over the reader on the desktop) instead of the system browser. The host
+   * reads it from the saved prefs; only hosts with `ReaderHost.inAppLinks`.
+   */
+  linksInApp: boolean;
 };
 
 export const DEFAULT_PREFS: Prefs = {
@@ -348,6 +354,7 @@ export const DEFAULT_PREFS: Prefs = {
   offlineImages: true,
   offlineVideos: true,
   offlineFeedCount: 25,
+  linksInApp: true,
 };
 
 export type InitResponse = {

@@ -60,7 +60,7 @@ These come from the extension's security model; see "The bridge is a security bo
 
 - **New windows:** `openUrl()` and `promptLogin()` in `src/client/lib/platform.ts` call `window.open(url, "_blank")`.
   - Reddit links carry `?openrelay=off`. The app should open them in its own Reddit view, which shares the session.
-  - Other links should open in the system browser.
+  - Other links open in the app (a Custom Tab on Android, the link viewer over the reader on the desktop) when the host sets `ReaderHost.inAppLinks` and the reader's `linksInApp` pref (in `openrelay:prefs`) isn't `false`; otherwise in the system browser.
   - **The Reddit login page must load inside the app's own Reddit view.** A system browser or Custom Tab has a different cookie store.
 - **Google and Apple sign-in** refuse to run in WebViews and Electron. Users sign in with their Reddit username and password. Say so in the app's README section.
 - **Clipboard:** `copyText()` uses `navigator.clipboard` from inside an iframe. It may be refused in a WebView, which shows the "Copy is not available here" toast. If so, add a host capability.
@@ -122,7 +122,7 @@ Suggested design:
 5. **Toggle** is an application menu item with a shortcut (for example Ctrl/Cmd+Shift+R) that sends to the focused window's reddit frame.
 6. **`setWindowOpenHandler`:**
    - Reddit URLs, including login, open in a new `BrowserWindow` in the same partition.
-   - Anything else goes through `shell.openExternal`.
+   - Anything else opens in the link viewer (`openLink`: a `WebContentsView` in the `persist:openrelay-links` partition, with no preload, under a bar from `link-bar.html`), or through `shell.openExternal` when `linksInApp` is off.
    - Deny everything else.
 
 Verify in your session:
