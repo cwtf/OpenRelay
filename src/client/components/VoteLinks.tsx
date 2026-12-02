@@ -23,6 +23,8 @@ export const useVoteToggle = (thingId: string, vote: Vote | undefined, score: nu
   return {
     current,
     pending: state.pending,
+    /** Voting failed and the reader sends you to the site to vote. */
+    fallback: Boolean(state.fallback),
     cast: (direction: Vote) => void castVote(thingId, direction, current, shown),
   };
 };

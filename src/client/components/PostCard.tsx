@@ -18,6 +18,7 @@ import {
 import { openPostActions } from './PostActions';
 import { ModActionsSheet } from './Relay';
 import { SwipeActions, type SwipeAction } from './SwipeActions';
+import { usePressVote } from './VotePicker';
 import { HIDDEN_SCORE_TITLE, VoteLinks, useVoteToggle } from './VoteLinks';
 import { useAccount } from '../lib/account';
 import { sharePost } from '../lib/platform';
@@ -217,16 +218,16 @@ export const PostCard = memo(
     const selected = useIsSelectedPost(post.id);
     const stateClass = `${read ? ' is-read' : ''}${selected ? ' is-selected' : ''}`;
     const more = () => openPostActions(nav, post, onHide);
-    const press = useLongPress(more);
-    const open = () => {
-      if (press.consumeClick()) return;
-      nav.openPost(post);
-    };
     const account = useAccount();
     const vote = useVoteToggle(post.id, post.vote, post.score);
     const saved = useSaved(post.id, post.saved);
     // The hybrid feed's Lemmy posts are voted on and saved on their instance.
     const writable = !isLemmyItem(post.id);
+    const press = usePressVote(more, writable && !vote.fallback ? vote : null);
+    const open = () => {
+      if (press.consumeClick()) return;
+      nav.openPost(post);
+    };
     // Relay's post swipe actions: Up, Down, Save, Share, Cmts, Mod, More.
     const swipe: SwipeAction[] = [
       ...(writable
@@ -261,6 +262,7 @@ export const PostCard = memo(
 
     if (layout === 'cards') {
       return (
+        <>
         <SwipeActions actions={swipe}>
         <article
           className={`post${stateClass}`}
@@ -286,11 +288,14 @@ export const PostCard = memo(
           </div>
         </article>
         </SwipeActions>
+        {press.picker}
+        </>
       );
     }
 
     const thumb = showThumbnails && wantsThumb(post);
     return (
+      <>
       <SwipeActions actions={swipe}>
       <article
         className={`post${stateClass}`}
@@ -301,6 +306,8 @@ export const PostCard = memo(
         {crosspost}
       </article>
       </SwipeActions>
+      {press.picker}
+      </>
     );
   }
 );

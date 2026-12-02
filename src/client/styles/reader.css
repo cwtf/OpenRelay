@@ -4710,3 +4710,94 @@ button.appbar-title {
   gap: 6px;
   padding: 4px 16px 16px;
 }
+
+/* Press and slide to vote (VotePicker.tsx): Upvote above the finger, More
+   under it, Downvote below. Pointer-driven, so it never takes events itself. */
+.is-vote-picking,
+.is-vote-picking * {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.vote-picker {
+  position: fixed;
+  z-index: 60;
+  width: 52px;
+  height: calc(var(--reach) * 2 + 52px);
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0;
+  border-radius: 26px;
+  background: var(--surface);
+  border: 1px solid var(--outline);
+  box-shadow: var(--shadow-high);
+  pointer-events: none;
+  animation: vote-picker-in var(--dur-enter) var(--ease-out) both;
+}
+
+.vote-picker-item {
+  width: 52px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--text-2);
+  transition:
+    background-color var(--dur-short),
+    color var(--dur-short),
+    transform var(--dur-short) var(--ease-out);
+}
+
+.vote-picker-item.is-more {
+  width: 36px;
+  height: 36px;
+  color: var(--text-3);
+}
+
+.vote-picker-item.is-up {
+  color: var(--upvote);
+}
+
+.vote-picker-item.is-down {
+  color: var(--downvote);
+}
+
+/* The current vote: letting go on it undoes it. */
+.vote-picker[data-vote='1'] .is-up,
+.vote-picker[data-vote='-1'] .is-down {
+  background: var(--press);
+}
+
+.vote-picker[data-choice='up'] .is-up {
+  background: var(--upvote);
+  color: var(--on-primary);
+  transform: scale(1.12);
+}
+
+.vote-picker[data-choice='down'] .is-down {
+  background: var(--downvote);
+  color: var(--on-primary);
+  transform: scale(1.12);
+}
+
+.vote-picker[data-choice='more'] .is-more {
+  background: var(--press);
+  color: var(--text);
+}
+
+/* Off the picker: letting go cancels. */
+.vote-picker[data-choice='none'] {
+  opacity: 0.6;
+}
+
+@keyframes vote-picker-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.85);
+  }
+}

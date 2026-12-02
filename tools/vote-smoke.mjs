@@ -255,6 +255,44 @@ try {
   await page.waitForTimeout(2300); // Read-only polling must not reset API votes.
   await selected(v, 0);
   assert.equal(context.pages().length, 2); // Still no popup or redirect.
+
+  // Press and slide: hold a comment, slide to an arrow in the picker, let go.
+  const body = app.locator('.comment[data-cid="t1_c3"] .comment-body');
+  const pressSlide = async (dy) => {
+    const box = await body.boundingBox();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await app.locator(".vote-picker").waitFor();
+    await page.mouse.move(x, y + dy, { steps: 6 });
+    const choice = await app.locator(".vote-picker").getAttribute("data-choice");
+    await page.mouse.up();
+    await app.locator(".vote-picker").waitFor({ state: "detached" });
+    return choice;
+  };
+  let before = writes.length;
+  assert.equal(await pressSlide(-56), "up");
+  await v.locator("button:disabled").first().waitFor({ state: "detached" });
+  await selected(v, 1);
+  assert.equal(writes.at(-1).body.dir, "1");
+  assert.equal(await pressSlide(56), "down");
+  await v.locator("button:disabled").first().waitFor({ state: "detached" });
+  await selected(v, -1);
+  assert.equal(writes.at(-1).body.dir, "-1");
+  assert.equal(await pressSlide(56), "down"); // The same arrow again undoes it.
+  await v.locator("button:disabled").first().waitFor({ state: "detached" });
+  await selected(v, 0);
+  assert.equal(writes.length, before + 3);
+  // Off the picker cancels; letting go where it opened is More, the old long press.
+  assert.equal(await pressSlide(200), "none");
+  assert.equal(writes.length, before + 3);
+  assert.equal(await pressSlide(0), "more");
+  await app.locator(".sheet").first().waitFor();
+  await page.keyboard.press("Escape");
+  await app.locator(".sheet").first().waitFor({ state: "detached" });
+  assert.equal(writes.length, before + 3);
+  await selected(v, 0);
   const apiWrites = writes.length;
 
   // Signed out: no write, a visible explanation, and the Reddit link as a fallback.
@@ -313,7 +351,7 @@ try {
   assert.ok(writes.every((write) => write.path === "/api/vote"));
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: modern nested-shadow and old Reddit clicks, initial selection, undo/switch, duplicate suppression, exact comment ownership, API votes for reader-fetched comments with Reddit's reported vote and counts, score ring colours, signed-out handling, disabled/unconfirmed fallback, delayed rollback, spoof rejection; only /api/vote writes.",
+    "PASS: modern nested-shadow and old Reddit clicks, initial selection, undo/switch, duplicate suppression, exact comment ownership, API votes for reader-fetched comments with Reddit's reported vote and counts, score ring colours, signed-out handling, disabled/unconfirmed fallback, delayed rollback, spoof rejection; press-and-slide voting; only /api/vote writes.",
   );
 } finally {
   await context.close();

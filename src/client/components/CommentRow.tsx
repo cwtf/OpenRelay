@@ -1,12 +1,12 @@
 import { memo, type CSSProperties } from 'react';
 import type { CommentNode } from '../../shared/api';
 import { age, compact, fullDate } from '../lib/format';
-import { useLongPress } from '../lib/gestures';
 import { Markdown } from '../lib/markdown';
 import { Icon } from './Icon';
 import { FlairChip } from './PostParts';
 import { HiddenScoreChip, VoteLinks, useVoteToggle } from './VoteLinks';
 import { SwipeActions, type SwipeAction } from './SwipeActions';
+import { usePressVote } from './VotePicker';
 import { useNav } from '../app/nav';
 import { useAccount } from '../lib/account';
 import { site } from '../lib/api';
@@ -96,7 +96,7 @@ export const CommentRow = memo(
       ...(live && account?.isMod && site.features.moderation && swipe ? [{ icon: 'modShield', label: 'Mod', title: 'Moderate', onClick: () => swipe.moderate(node) } satisfies SwipeAction] : []),
       { icon: 'more', label: 'More', title: 'More actions', onClick: () => onActions(node) },
     ];
-    const press = useLongPress(() => onActions(node));
+    const press = usePressVote(() => onActions(node), live && !vote.fallback ? vote : null);
     // Like Relay, collapsing hides only the replies; the comment stays whole.
     const collapsible = node.replies.length > 0 || node.moreReplies;
     const d = visualDepth(depth);
@@ -116,6 +116,7 @@ export const CommentRow = memo(
       .join(' ');
 
     return (
+      <>
       <SwipeActions actions={actions}>
       <div
         className={`comment${collapsed ? ' is-collapsed' : ''}${focused ? ' is-context' : ''}`}
@@ -235,6 +236,8 @@ export const CommentRow = memo(
         </div>
       </div>
       </SwipeActions>
+      {press.picker}
+      </>
     );
   }
 );
