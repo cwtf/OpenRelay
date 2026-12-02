@@ -658,18 +658,6 @@ export const FriendsScreen = () => {
       <ScreenHeader
         title="Friends"
         subtitle={list.status === "idle" ? `${list.items.length} friends` : undefined}
-        actions={
-          <button
-            type="button"
-            className="icon-btn"
-            data-ripple
-            aria-label="Re-sync"
-            title="Re-sync"
-            onClick={list.reload}
-          >
-            <Icon name="refresh" />
-          </button>
-        }
       />
       <div className="scroller">
         <div className="friends-list">
@@ -725,6 +713,7 @@ export const FriendsScreen = () => {
           />
         </div>
       </div>
+      <BottomBar actions={[{ icon: "refresh", label: "Re-sync", onClick: list.reload }]} />
     </>
   );
 };
@@ -971,16 +960,10 @@ export const ComposeScreen = ({
           <Field icon="mail" label="Message" value={message} onChange={setMessage} multiline max={10000} autoFocus={Boolean(to)} />
         </div>
       </div>
-      <button
-        type="button"
-        className="fab is-extended"
-        data-ripple
-        disabled={!ready || sending}
-        onClick={send}
-      >
-        <Icon name="send" />
-        {sending ? "Sending…" : "Send"}
-      </button>
+      <BottomBar
+        actions={[]}
+        fab={{ icon: "send", label: sending ? "Sending…" : "Send", onClick: send, disabled: !ready || sending }}
+      />
     </>
   );
 };

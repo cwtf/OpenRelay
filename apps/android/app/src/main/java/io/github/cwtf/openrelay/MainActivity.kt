@@ -120,7 +120,6 @@ class MainActivity : ComponentActivity() {
     /** The reader is showing saved posts because Reddit didn't load. */
     private var offlineShown = false
     private var redditFailed = false
-    private var readerInset = 0
     private var pendingBack: Runnable? = null
     /** The content script and page channel, registered for [pageOrigins]. */
     private var pageScript: ScriptHandler? = null
@@ -169,14 +168,8 @@ class MainActivity : ComponentActivity() {
             minimumHeight = 0
             setPadding(dp(13), dp(8), dp(13), dp(8))
             elevation = dp(2).toFloat()
-            setOnClickListener {
-                if (offlineShown) {
-                    closeReader()
-                    redditView.reload()
-                } else {
-                    sendToPage(JSONObject().put("kind", if (readerShown) "exit" else "toggle"))
-                }
-            }
+            // Shown only over the site's own page (see updateToggle).
+            setOnClickListener { sendToPage(JSONObject().put("kind", "toggle")) }
         }
         val root = FrameLayout(this).apply {
             addView(redditView)
@@ -306,6 +299,14 @@ class MainActivity : ComponentActivity() {
                 pendingBack = null
                 readerView.removeCallbacks(fallback)
                 if (!request.optBoolean("handled")) hostBack()
+                return@addWebMessageListener
+            }
+            if (request.optString("kind") == "online") {
+                // The offline reader's "Try Reddit".
+                if (offlineShown) {
+                    closeReader()
+                    redditView.reload()
+                }
                 return@addWebMessageListener
             }
             if (request.optString("kind") != "rpc") return@addWebMessageListener
@@ -516,15 +517,16 @@ class MainActivity : ComponentActivity() {
         saves.execute { downloads.abortAll() }
     }
 
+    /**
+     * Only the site's own page shows this button, to reopen the reader. The
+     * reader's trays have their own "Original" (or offline, "Try Reddit") button.
+     */
     private fun updateToggle() {
-        toggleButton.text = when {
-            offlineShown -> "Try Reddit"
-            readerShown -> if (redditView.url?.let { isReddit(Uri.parse(it)) } != false) "Original Reddit" else "Original Lemmy"
-            else -> "OpenRelay"
-        }
+        toggleButton.text = "OpenRelay"
+        toggleButton.visibility = if (readerShown || offlineShown) View.GONE else View.VISIBLE
         (toggleButton.layoutParams as? FrameLayout.LayoutParams)?.let {
             it.leftMargin = dp(12)
-            it.bottomMargin = dp(12 + if (readerShown) readerInset else 0)
+            it.bottomMargin = dp(12)
             toggleButton.layoutParams = it
         }
     }
@@ -601,10 +603,6 @@ class MainActivity : ComponentActivity() {
                 }
                 "visible" -> showReader(command.optBoolean("visible"))
                 "close" -> closeReader()
-                "inset" -> {
-                    readerInset = command.optInt("bottom").coerceIn(0, 200)
-                    updateToggle()
-                }
             }
         }
 

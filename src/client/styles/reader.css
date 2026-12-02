@@ -361,8 +361,8 @@
   color: var(--text-2);
 }
 
-/* The feed's app bar stays put and its sort strip and read-posts bar stick
-   just below it. Both are solid: posts scroll under them all the time. */
+/* The feed's app bar stays put and its read-posts bar sticks just below
+   it. Both are solid: posts scroll under them all the time. */
 .appbar.is-pinned {
   background: var(--bg);
   backdrop-filter: none;
@@ -373,6 +373,7 @@
   position: sticky;
   top: var(--appbar-h);
   z-index: 10;
+  padding-top: 2px;
   background: var(--bg);
   transition: box-shadow 150ms;
 }
@@ -395,27 +396,6 @@
 
 .feed[data-layout='cards'] .sort-strip {
   padding: 2px 16px 6px;
-}
-
-/* The feed's sort is one chip that opens a menu; "Hide read" sits at the
-   end of the row. */
-.sort-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 16px 10px;
-}
-
-.feed[data-layout='cards'] .sort-row {
-  padding-bottom: 6px;
-}
-
-.sort-row-end {
-  flex: none;
-  align-self: stretch;
-  display: flex;
-  gap: 8px;
-  margin-left: auto;
 }
 
 .sort-dropdown {
@@ -487,13 +467,6 @@
     opacity: 0;
     transform: scale(0.96) translateY(-4px);
   }
-}
-
-.sort-strip-divider {
-  flex: none;
-  width: 1px;
-  margin: 6px 0;
-  background: var(--outline);
 }
 
 .read-hidden-bar {
@@ -2022,7 +1995,8 @@ button.post-action {
 .comment-nav {
   position: absolute;
   right: 16px;
-  bottom: 20px;
+  /* Above the post's 56px tray. */
+  bottom: 76px;
   z-index: 25;
   display: flex;
   align-items: center;
@@ -2837,7 +2811,7 @@ button.post-action {
 .save-bar {
   position: fixed;
   left: 50%;
-  bottom: calc(24px + env(safe-area-inset-bottom));
+  bottom: calc(80px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   z-index: 40;
   width: min(420px, calc(100% - 32px));
@@ -2923,11 +2897,11 @@ button.post-action {
 }
 
 .save-bar ~ .toast {
-  bottom: calc(96px + env(safe-area-inset-bottom));
+  bottom: calc(152px + env(safe-area-inset-bottom));
 }
 
 .app:has(> .save-bar) .comment-nav {
-  bottom: 92px;
+  bottom: 148px;
 }
 
 .drawer-count {
@@ -3370,6 +3344,9 @@ button.appbar-title {
 }
 
 .bottom-bar {
+  position: relative;
+  /* Over the post's comment-nav pill, which slides down behind it to hide. */
+  z-index: 30;
   flex: none;
   display: flex;
   align-items: center;
@@ -3410,6 +3387,42 @@ button.appbar-title {
   opacity: 0.45;
 }
 
+/* A toggle that's on, such as the feed's Hide read. */
+.bar-btn.is-selected {
+  background: var(--primary-soft);
+  color: var(--on-primary-soft);
+}
+
+/* The feed's sort in the tray: a bar button whose menu opens upward,
+   centred over the tray. */
+.sort-dropdown.is-bar {
+  position: static;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.sort-dropdown.is-bar > .bar-btn.is-open {
+  background: var(--press);
+}
+
+.sort-dropdown.is-bar .sort-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  translate: -50% 0;
+  max-width: calc(100% - 16px);
+  transform-origin: bottom center;
+  animation-name: sort-menu-up;
+}
+
+@keyframes sort-menu-up {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+}
+
 .fab {
   flex: none;
   width: 56px;
@@ -3426,20 +3439,6 @@ button.appbar-title {
 .fab:disabled {
   opacity: 0.55;
   box-shadow: none;
-}
-
-.fab.is-extended {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  margin: 0;
-  width: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 20px 0 16px;
-  font-weight: 600;
-  font-size: 15px;
 }
 
 /* List cards (comments outside threads, inbox, moderation) */
@@ -4589,18 +4588,6 @@ button.appbar-title {
 .saved-text-problems .icon {
   flex: none;
   margin-top: 1px;
-}
-
-/* Right-aligned, clear of the page's Original Reddit button. */
-.saved-text-tools {
-  display: flex;
-  justify-content: flex-end;
-  gap: 4px;
-  padding: 8px 10px 16px;
-}
-
-.saved-text-tools .btn {
-  gap: 8px;
 }
 
 .saved-text-changes {

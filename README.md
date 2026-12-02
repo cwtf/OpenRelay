@@ -28,7 +28,7 @@ The built extension is in **dist/**, or unzip **releases/chrome/OpenRelay-*-chro
 4. Open or refresh a Reddit page. Existing tabs need a refresh after installation.
 5. Pin **OpenRelay for Reddit/Lemmy** if you want a toolbar toggle.
 
-Click **Original Reddit** at the bottom left to restore the loaded page. Click the extension toolbar icon to reopen the reader. Native mode persists during navigation in that document; Reddit links opened through voting/reply actions include `openrelay=off` to keep their controls visible.
+Press **Original**, the first button in the bar at the bottom of every reader screen, to restore the loaded page. Click the extension toolbar icon to reopen the reader. Native mode persists during navigation in that document; Reddit links opened through voting/reply actions include `openrelay=off` to keep their controls visible.
 
 ## Install in Firefox
 
@@ -81,7 +81,7 @@ Sign in to Reddit inside the app, with your Reddit username and password. Google
 
 To install it, copy **releases/android/OpenRelay-*.apk** to your phone and open it. Android asks you to allow installs from the app you opened it with (your file manager or browser). The app isn't on Google Play.
 
-A button at the bottom left switches between **OpenRelay** and **Original Reddit**. Sign in to Reddit inside the app, with your Reddit username and password; Google and Apple sign-in refuse to run in WebViews. Reddit links load in the app, with the same session; other links open in your default browser.
+**Original**, the first button in the bar at the bottom of every reader screen, shows Reddit's own page; an **OpenRelay** button at the bottom left of that page brings the reader back. Offline, the same spot in the bar is **Try Reddit**. Sign in to Reddit inside the app, with your Reddit username and password; Google and Apple sign-in refuse to run in WebViews. Reddit links load in the app, with the same session; other links open in your default browser.
 
 **Settings → Inbox notifications** (Android app only) notifies you of new replies, mentions and messages on Reddit and on your Lemmy instances. Android asks for the notification permission when you turn it on. The app checks about every 15 minutes, when there's a connection; Android may check less often to save battery, especially if you rarely open the app. Turning it on doesn't notify you of what's already unread. Opening a notification opens the comment in the reader (a Reddit message opens in Reddit's own inbox), and nothing is marked read. A notification goes away by itself once that item is read.
 
@@ -160,7 +160,7 @@ The reader is served from the app's own `https://appassets.androidplatform.net` 
 
 Reddit can block or rate-limit its JSON endpoints. Signed out, it refuses all of them, so the reader then reads new Reddit's own HTML instead: the pages of posts and comments that www.reddit.com loads while you scroll. Community feeds, Home and Popular (Reddit's signed-out front page, which it picks by your country), posts with their text and media, comments and their replies all work that way. Search, profiles, community details (icon, banner, sidebar) and multireddits still need Reddit's JSON, as do votes, saves and replies, which need an account anyway. Old Reddit sends signed-out visitors to its login page. If the HTML is refused too, direct post pages fall back to the text and comments already loaded on the page, with a notice; that fallback may lose Markdown formatting or media details.
 
-Reddit-hosted videos use HLS streaming to play their separate audio and video tracks together. If streaming fails, the viewer falls back to the MP4 and shows **Audio unavailable**; that fallback may have no sound. Videos without a playlist use their MP4 directly. The reader opens on feed, post and search pages. It has its own profile, inbox, moderator and friends screens, but Reddit's own pages for those, and settings, stay native when you open them directly. The address bar keeps the original Reddit URL while navigating inside the reader; use Share/Copy link for the selected post. Original Reddit returns to the original page.
+Reddit-hosted videos use HLS streaming to play their separate audio and video tracks together. If streaming fails, the viewer falls back to the MP4 and shows **Audio unavailable**; that fallback may have no sound. Videos without a playlist use their MP4 directly. The reader opens on feed, post and search pages. It has its own profile, inbox, moderator and friends screens, but Reddit's own pages for those, and settings, stay native when you open them directly. The address bar keeps the original Reddit URL while navigating inside the reader; use Share/Copy link for the selected post. **Original** returns to the original page.
 
 The reader has its own in-frame back stack; complete browser forward-history restoration across reader screens is not implemented.
 

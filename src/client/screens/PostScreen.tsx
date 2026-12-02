@@ -18,7 +18,7 @@ import {
 import { useNav, usePane } from "../app/nav";
 import { usePrefs } from "../app/prefs";
 import { CommentRow, MoreRow, type CommentSwipe } from "../components/CommentRow";
-import { DeleteSheet, ModActionsSheet } from "../components/Relay";
+import { BottomBar, DeleteSheet, ModActionsSheet } from "../components/Relay";
 import { Icon, type IconName } from "../components/Icon";
 import { openPostActions } from "../components/PostActions";
 import {
@@ -1184,34 +1184,6 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
                 {plural(commentCount, "comment")} · {sortLabel[sort]}
               </span>
             </div>
-            <button
-              type="button"
-              className="icon-btn"
-              data-ripple
-              aria-label="Find in comments"
-              onClick={() => setSearch({ open: true, query: "" })}
-            >
-              <Icon name="search" />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              data-ripple
-              aria-label="Sort comments"
-              onClick={openSortSheet}
-            >
-              <Icon name="sort" />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              data-ripple
-              aria-label="Post actions"
-              disabled={!post}
-              onClick={() => post && openPostActions(nav, post, undefined, nav.back)}
-            >
-              <Icon name="more" size={20} />
-            </button>
           </>
         )}
       </header>
@@ -1513,6 +1485,26 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
           <Icon name="chevronDown" />
         </button>
       </div>
+      <BottomBar
+        actions={[
+          {
+            icon: "search",
+            label: "Find",
+            title: "Find in comments",
+            pressed: search.open,
+            onClick: () =>
+              setSearch(search.open ? { open: false, query: "" } : { open: true, query: "" }),
+          },
+          { icon: "sort", label: "Sort", title: "Sort comments", onClick: openSortSheet },
+          {
+            icon: "more",
+            label: "More",
+            title: "Post actions",
+            disabled: !post,
+            onClick: () => post && openPostActions(nav, post, undefined, nav.back),
+          },
+        ]}
+      />
     </MarkdownContext.Provider>
   );
 };

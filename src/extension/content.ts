@@ -10,7 +10,6 @@ const provider: PageProvider = found;
 
 let host: HTMLDivElement | null = null;
 let frame: HTMLIFrameElement | null = null;
-let exitButton: HTMLButtonElement | null = null;
 let mounted = false;
 // Counts reader loads, so a reply can't reach a reader loaded after its request.
 let generation = 0;
@@ -51,7 +50,6 @@ function unmount() {
   host?.remove();
   host = null;
   frame = null;
-  exitButton = null;
   mounted = false;
   generation++;
 }
@@ -81,17 +79,13 @@ function mount() {
   const shadow = host.attachShadow({ mode: "closed" });
   const style = document.createElement("style");
   style.textContent =
-    "iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#eef0f3}button{position:absolute;bottom:12px;left:12px;border:1px solid #8494a8;border-radius:20px;background:#fff;color:#17283b;padding:8px 13px;font:12px system-ui;box-shadow:0 2px 8px #0002;cursor:pointer}button:focus-visible{outline:3px solid #1d63c4}";
+    "iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#eef0f3}";
   frame = document.createElement("iframe");
   frame.title = `OpenRelay ${provider.name} reader`;
   frame.allow = "clipboard-write; fullscreen";
   frame.src = appHost.readerUrl(hash);
-  const exit = (exitButton = document.createElement("button"));
-  exit.textContent = `Original ${provider.name}`;
-  exit.title =
-    "Return to the original page. Click the extension icon to reopen OpenRelay.";
-  exit.addEventListener("click", exitToSite);
-  shadow.append(style, frame, exit);
+  // The way back to the site is the "Original" button in the reader's trays.
+  shadow.append(style, frame);
   document.documentElement.append(host);
   show(true);
 }
@@ -119,12 +113,9 @@ window.addEventListener("message", (event) => {
 view?.onMessage((message) => void receive(message));
 view?.onExit(exitToSite);
 async function receive(data: any) {
-  // Keep the "Original …" control clear of the reader's bottom app bar.
-  if (data?.type === "openrelay:inset") {
-    const bottom = Number(data.bottom);
-    if (!Number.isFinite(bottom) || bottom < 0 || bottom > 200) return;
-    if (view) view.setBottomInset(bottom);
-    else if (exitButton) exitButton.style.bottom = `${12 + bottom}px`;
+  // The reader's "Original" tray button.
+  if (data?.type === "openrelay:exit") {
+    if (active) exitToSite();
     return;
   }
   if (data?.type !== "openrelay:request") return;

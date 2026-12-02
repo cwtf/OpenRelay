@@ -32,7 +32,6 @@
     open: (hash) => send({ kind: "open", hash: String(hash) }),
     setVisible: (visible) => send({ kind: "visible", visible: Boolean(visible) }),
     close: () => send({ kind: "close" }),
-    setBottomInset: (bottom) => send({ kind: "inset", bottom: Number(bottom) }),
     post: (message) => send({ kind: "post", message }),
     onMessage: (listener) => void listeners.post.push(listener),
     onExit: (listener) => void listeners.exit.push(listener),

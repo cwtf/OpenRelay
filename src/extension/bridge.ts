@@ -51,9 +51,8 @@ function receive(data: any) {
   else if (data.error) task.reject(new Error(String(data.error)));
   else task.resolve(data.value);
 }
-/** Tell the page how much of the bottom edge the reader's chrome uses. */
-export const setBottomInset = (bottom: number): void =>
-  toPage({ type: "openrelay:inset", bottom });
+/** The tray's "Original" button: hide the reader and show the site's own page. */
+export const exitToSite = (): void => toPage({ type: "openrelay:exit" });
 export function bridge<T>(
   action:
     | "snapshot"

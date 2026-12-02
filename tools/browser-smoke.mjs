@@ -1013,6 +1013,29 @@ try {
     await chrome.tabs.sendMessage(tab.id, { type: "openrelay:toggle" });
   });
   assert.equal(await page.locator("body").evaluate((el) => el.inert), true);
+  // The tray's Original button leaves the reader too; there's no pill on the page.
+  const feedBar = app.locator(".screen.is-feed .bottom-bar");
+  assert.deepEqual(await feedBar.locator(".bar-btn span").allTextContents(), ["Original", "Hot", "Hide read"]);
+  // The sort menu opens upward from the tray, inside the window.
+  await feedBar.getByRole("button", { name: "Sort: Hot" }).click();
+  const sortMenu = feedBar.locator(".sort-menu");
+  await sortMenu.waitFor();
+  const menuBox = await sortMenu.boundingBox();
+  const barBox = await feedBar.boundingBox();
+  assert.ok(menuBox.y + menuBox.height <= barBox.y && menuBox.x >= 0, "sort menu sits above the tray");
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: resolve(out, "feed-sort-menu.png") });
+  await sortMenu.press("Escape");
+  await sortMenu.waitFor({ state: "detached" });
+  await feedBar.getByRole("button", { name: "Original Reddit" }).click();
+  await page.waitForFunction(() => !document.body.inert);
+  assert.equal(await page.locator("#openrelay-extension").isVisible(), false);
+  await worker.evaluate(async () => {
+    const tabs = await chrome.tabs.query({});
+    const tab = tabs.find((t) => t.active);
+    await chrome.tabs.sendMessage(tab.id, { type: "openrelay:toggle" });
+  });
+  assert.equal(await page.locator("body").evaluate((el) => el.inert), true);
   // The drawer shows the account's picture on Home too.
   sheet = await titleSheet();
   await sheet.locator(".sub-row-main", { hasText: "Home" }).click();

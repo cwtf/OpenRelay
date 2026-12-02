@@ -146,7 +146,7 @@ try {
   assert.match(await top().locator(".profile-karma").textContent(), /^Karma: 1\.2K \/ 3\.4K/);
   assert.deepEqual(
     await top().locator(".bottom-bar .bar-btn span").allTextContents(),
-    ["Sort", "Refresh", "Section"],
+    ["Original", "Sort", "Refresh", "Section"],
   );
   await settle();
   await page.screenshot({ path: resolve(out, "account-profile.png") });
@@ -196,7 +196,7 @@ try {
   assert.equal(await top().getByLabel("Username").inputValue(), "spez");
   await top().getByLabel("Title").fill("Hi");
   await top().getByLabel("Message").fill("Hello from OpenRelay");
-  await top().locator(".fab.is-extended:not(:disabled)").waitFor();
+  await top().locator(".bottom-bar .fab:not(:disabled)").waitFor();
   await app.locator(".screen.is-entering").waitFor({ state: "detached" });
   await page.screenshot({ path: resolve(out, "account-compose.png") });
   await top().getByRole("button", { name: "Send" }).click();
@@ -214,7 +214,7 @@ try {
   assert.equal(await top().locator(".message-card.is-unread").count(), 2);
   assert.deepEqual(
     await top().locator(".bottom-bar .bar-btn span").allTextContents(),
-    ["Message", "Refresh", "Section", "Read All"],
+    ["Original", "Message", "Refresh", "Section", "Read All"],
   );
   await message.getByText("A private message").click();
   await message.locator(".action-strip").waitFor();
@@ -284,7 +284,7 @@ try {
   assert.ok(await top().getByText("2: spam").count());
   assert.deepEqual(
     await top().locator(".bottom-bar .bar-btn span").allTextContents(),
-    ["Filter", "Section", "Subreddit", "Refresh"],
+    ["Original", "Filter", "Section", "Subreddit", "Refresh"],
   );
   await settle();
   await page.screenshot({ path: resolve(out, "account-moderator.png") });

@@ -2,9 +2,17 @@
 // whose title opens a section picker, a bottom app bar of icon-over-label
 // buttons with an optional FAB, per-row action strips, and filled text fields.
 
-import { useEffect, useRef, type ReactNode } from "react";
-import { setBottomInset } from "../../extension/bridge";
-import { useNav } from "../app/nav";
+import {
+  Fragment,
+  isValidElement,
+  useEffect,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import { exitToSite, offlineMode } from "../../extension/bridge";
+import { readerHost } from "../../hosts/reader";
+import { useNav, usePane } from "../app/nav";
 import { runAction, site } from "../lib/api";
 import { markDeleted } from "../lib/deleted";
 import { toast } from "../lib/platform";
@@ -68,46 +76,74 @@ export type BarAction = {
   icon: IconName;
   label: string;
   onClick: () => void;
-  disabled?: boolean;
+  disabled?: boolean | undefined;
+  /** The button's full name, when the label is a short form of it. */
+  title?: string | undefined;
+  /** A toggle: shown highlighted while on. */
+  pressed?: boolean | undefined;
 };
 
-let bars = 0;
-/** Lift the page's "Original Reddit" button while any bottom bar is shown. */
-const useBottomInset = () =>
-  useEffect(() => {
-    if (++bars === 1) setBottomInset(56);
-    return () => {
-      if (--bars === 0) setBottomInset(0);
-    };
-  }, []);
+/** Leave the reader for the site's own page, or offline, try loading the site. */
+const leadAction = (): BarAction =>
+  offlineMode
+    ? {
+        icon: "globe",
+        label: "Try Reddit",
+        onClick: () => {
+          const host = readerHost();
+          if (host.leaveOffline) host.leaveOffline();
+          else window.location.assign("https://www.reddit.com/");
+        },
+      }
+    : {
+        icon: "external",
+        label: "Original",
+        title: `Original ${site.name}`,
+        onClick: exitToSite,
+      };
 
-/** Relay's bottom app bar: evenly spaced icon-over-label buttons. */
+const BarButton = ({ action }: { action: BarAction }) => (
+  <button
+    type="button"
+    className={`bar-btn${action.pressed ? " is-selected" : ""}`}
+    data-ripple
+    disabled={action.disabled}
+    title={action.title}
+    aria-label={action.title}
+    aria-pressed={action.pressed}
+    onClick={action.onClick}
+  >
+    <Icon name={action.icon} />
+    <span>{action.label}</span>
+  </button>
+);
+
+/**
+ * Relay's bottom app bar: evenly spaced icon-over-label buttons. Every screen
+ * has one, led by "Original" (back to the site's own page). In the dual-pane
+ * layout only the list side leads with it, so it shows once.
+ */
 export const BottomBar = ({
   actions,
   fab,
   fabIndex = actions.length,
 }: {
-  actions: BarAction[];
+  /** Buttons, or a ready-made element (such as the feed's sort menu). */
+  actions: (BarAction | ReactElement)[];
   fab?: BarAction | undefined;
   fabIndex?: number;
 }) => {
-  useBottomInset();
-  const items: ReactNode[] = actions.map((action) => (
-    <button
-      key={action.label}
-      type="button"
-      className="bar-btn"
-      data-ripple
-      disabled={action.disabled}
-      onClick={action.onClick}
-    >
-      <Icon name={action.icon} />
-      <span>{action.label}</span>
-    </button>
-  ));
+  const lead = usePane() === "detail" ? null : leadAction();
+  const items: ReactNode[] = [lead, ...actions].map((action, index) =>
+    action === null ? null : isValidElement(action) ? (
+      <Fragment key={action.key ?? index}>{action}</Fragment>
+    ) : (
+      <BarButton key={(action as BarAction).label} action={action as BarAction} />
+    ),
+  );
   if (fab)
     items.splice(
-      fabIndex,
+      fabIndex + 1,
       0,
       <button
         key="fab"

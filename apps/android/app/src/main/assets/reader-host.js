@@ -109,6 +109,8 @@
     onBack: (listener) => {
       backListener = listener;
     },
+    // The offline reader can't load Reddit in its own WebView: the app does.
+    leaveOffline: () => send({ kind: "online" }),
     channel: Object.freeze({
       post: (message) => send({ kind: "post", message }),
       onMessage: (listener) => void pageListeners.push(listener),

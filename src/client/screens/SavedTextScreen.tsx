@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNav } from "../app/nav";
 import { Icon, type IconName } from "../components/Icon";
+import { BottomBar } from "../components/Relay";
 import { Sheet } from "../components/Sheet";
 import { plural } from "../lib/format";
 import { copyText, toast } from "../lib/platform";
@@ -171,26 +172,18 @@ export const SavedTextScreen = () => {
             ))}
           </ul>
         ) : null}
-        <div className="saved-text-tools" role="toolbar" aria-label="Text tools">
-          <button
-            type="button"
-            className="btn is-text"
-            onClick={() => void copyText(text, "List copied")}
-          >
-            <Icon name="copy" size={20} />
-            Copy all
-          </button>
-          <button
-            type="button"
-            className="btn is-text"
-            disabled={text === savedText(saved)}
-            onClick={() => setText(savedText(saved))}
-          >
-            <Icon name="refresh" size={20} />
-            Undo changes
-          </button>
-        </div>
       </div>
+      <BottomBar
+        actions={[
+          { icon: "copy", label: "Copy all", onClick: () => void copyText(text, "List copied") },
+          {
+            icon: "refresh",
+            label: "Undo changes",
+            disabled: text === savedText(saved),
+            onClick: () => setText(savedText(saved)),
+          },
+        ]}
+      />
     </>
   );
 };

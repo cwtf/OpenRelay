@@ -3,7 +3,7 @@ import { useNav } from "../app/nav";
 import { usePrefs } from "../app/prefs";
 import { Icon } from "../components/Icon";
 import { inlineViewerItem } from "../components/PostParts";
-import { ConfirmSheet, ScreenHeader } from "../components/Relay";
+import { BottomBar, ConfirmSheet, ScreenHeader, type BarAction } from "../components/Relay";
 import { Sheet, SheetItem } from "../components/Sheet";
 import { site } from "../lib/api";
 import { age, plural } from "../lib/format";
@@ -258,6 +258,19 @@ export const SavedMediaScreen = () => {
       />
     ));
 
+  const removePicked = () => {
+    if (!picked) return;
+    const items = saved.filter((item) => picked.has(savedKey(item)));
+    confirm(
+      `Remove ${plural(items.length, "item")} from saved?`,
+      "They stay wherever they were posted; only your saved list changes.",
+      () => {
+        forgetSaved(...items);
+        setPicked(null);
+      },
+    );
+  };
+
   const header = picked ? (
     <header className="appbar is-static is-raised is-selecting">
       <button
@@ -272,88 +285,50 @@ export const SavedMediaScreen = () => {
       <div className="appbar-title">
         <span className="name">{picked.size} selected</span>
       </div>
-      <button
-        type="button"
-        className="icon-btn"
-        data-ripple
-        aria-label="Select all"
-        title="Select all"
-        onClick={() => setPicked(new Set(shown.map(savedKey)))}
-      >
-        <Icon name="doneAll" />
-      </button>
-      <button
-        type="button"
-        className="icon-btn"
-        data-ripple
-        aria-label="Remove selected from saved"
-        title="Remove from saved"
-        disabled={!picked.size}
-        onClick={() => {
-          const items = saved.filter((item) => picked.has(savedKey(item)));
-          confirm(
-            `Remove ${plural(items.length, "item")} from saved?`,
-            "They stay wherever they were posted; only your saved list changes.",
-            () => {
-              forgetSaved(...items);
-              setPicked(null);
-            },
-          );
-        }}
-      >
-        <Icon name="trash" />
-      </button>
     </header>
   ) : (
     <ScreenHeader
       title="Saved GIFs & images"
       subtitle={saved.length ? `${saved.length} saved` : "None saved"}
-      actions={
-        <>
-          {saved.length ? (
-            <button
-              type="button"
-              className="icon-btn"
-              data-ripple
-              aria-label="Select"
-              title="Select"
-              onClick={() => setPicked(new Set())}
-            >
-              <Icon name="checkCircle" />
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="icon-btn"
-            data-ripple
-            aria-label="Edit as text"
-            title="Edit as text"
-            onClick={nav.openSavedMediaText}
-          >
-            <Icon name="edit" />
-          </button>
-          {saved.length ? (
-            <button
-              type="button"
-              className="icon-btn"
-              data-ripple
-              aria-label="Remove all saved GIFs and images"
-              title="Remove all"
-              onClick={() =>
-                confirm(
-                  "Remove all saved GIFs and images?",
-                  `${plural(saved.length, "item")} will be removed from your saved list. They stay wherever they were posted.`,
-                  forgetAllSaved,
-                )
-              }
-            >
-              <Icon name="trash" />
-            </button>
-          ) : null}
-        </>
-      }
     />
   );
+
+  const actions: BarAction[] = picked
+    ? [
+        {
+          icon: "doneAll",
+          label: "Select all",
+          onClick: () => setPicked(new Set(shown.map(savedKey))),
+        },
+        {
+          icon: "trash",
+          label: "Remove",
+          title: "Remove selected from saved",
+          disabled: !picked.size,
+          onClick: removePicked,
+        },
+      ]
+    : [
+        {
+          icon: "checkCircle",
+          label: "Select",
+          disabled: !saved.length,
+          onClick: () => setPicked(new Set()),
+        },
+        { icon: "edit", label: "Edit as text", onClick: nav.openSavedMediaText },
+        {
+          icon: "trash",
+          label: "Remove all",
+          title: "Remove all saved GIFs and images",
+          disabled: !saved.length,
+          onClick: () =>
+            confirm(
+              "Remove all saved GIFs and images?",
+              `${plural(saved.length, "item")} will be removed from your saved list. They stay wherever they were posted.`,
+              forgetAllSaved,
+            ),
+        },
+      ];
 
   return (
     <>
@@ -406,6 +381,7 @@ export const SavedMediaScreen = () => {
           </div>
         )}
       </div>
+      <BottomBar actions={actions} />
     </>
   );
 };

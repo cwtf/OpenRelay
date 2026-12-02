@@ -65,7 +65,7 @@ These come from the extension's security model; see "The bridge is a security bo
 - **Google and Apple sign-in** refuse to run in WebViews and Electron. Users sign in with their Reddit username and password. Say so in the app's README section.
 - **Clipboard:** `copyText()` uses `navigator.clipboard` from inside an iframe. It may be refused in a WebView, which shows the "Copy is not available here" toast. If so, add a host capability.
 - **Back navigation:** the reader keeps its own back stack in its frame's history. A host whose back control doesn't reach that history calls the listener the reader registers with `ReaderHost.onBack(listener)`. It returns whether the reader went back (closed a viewer, sheet, drawer or screen); if not, the host does its own back.
-- **The reader's own UI** (iframe `allow="clipboard-write; fullscreen"`, the "Original Reddit" button, and `setBottomInset`) runs inside the page and keeps working unchanged.
+- **The reader's own UI** (iframe `allow="clipboard-write; fullscreen"`, and the trays' "Original" button, which posts `openrelay:exit` to the content script) runs inside the page and keeps working unchanged. Offline, that button is "Try Reddit", which calls `ReaderHost.leaveOffline()` when the host defines it (Android, whose reader WebView can't load Reddit itself) and otherwise loads Reddit in the reader's own window.
 - **The content script expects to run once the page has loaded** (`document_idle` in the extension). If you inject it at document start, wrap it so it runs on `DOMContentLoaded`.
 
 ## Android app (WebView)

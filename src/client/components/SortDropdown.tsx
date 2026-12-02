@@ -18,11 +18,13 @@ type Props = {
   sort: FeedSort;
   timeframe: Timeframe;
   onSort: (sort: FeedSort, timeframe: Timeframe) => void;
+  /** Drawn as a bottom-bar button, with the menu opening upward. */
+  bar?: boolean;
 };
 
-/** The feed's sort as one chip that opens a menu. Top and Controversial step
-    into their timeframes inside the same menu. */
-export const SortDropdown = ({ sort, timeframe, onSort }: Props) => {
+/** The feed's sort as one button that opens a menu. Top and Controversial
+    step into their timeframes inside the same menu. */
+export const SortDropdown = ({ sort, timeframe, onSort, bar = false }: Props) => {
   const [open, setOpen] = useState(false);
   // The timed sort whose timeframes are showing, or null for the sorts.
   const [step, setStep] = useState<FeedSort | null>(null);
@@ -86,11 +88,15 @@ export const SortDropdown = ({ sort, timeframe, onSort }: Props) => {
     : sortLabel[sort];
 
   return (
-    <div className="sort-dropdown" ref={rootRef} onKeyDown={onKeyDown}>
+    <div
+      className={`sort-dropdown${bar ? " is-bar" : ""}`}
+      ref={rootRef}
+      onKeyDown={onKeyDown}
+    >
       <button
         ref={triggerRef}
         type="button"
-        className={`filter-chip is-selected${open ? " is-open" : ""}`}
+        className={`${bar ? "bar-btn" : "filter-chip is-selected"}${open ? " is-open" : ""}`}
         data-ripple
         aria-haspopup="menu"
         aria-expanded={open}
@@ -98,8 +104,8 @@ export const SortDropdown = ({ sort, timeframe, onSort }: Props) => {
         onClick={() => (open ? close(false) : setOpen(true))}
       >
         <Icon name={SORT_ICONS[sort]} />
-        {label}
-        <Icon name="chevronDown" size={16} />
+        {bar ? <span>{label}</span> : label}
+        {bar ? null : <Icon name="chevronDown" size={16} />}
       </button>
       {open ? (
         <div

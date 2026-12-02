@@ -148,9 +148,7 @@ export type ReaderView = HostChannel & {
   setVisible(visible: boolean): void;
   /** Unloads the reader. */
   close(): void;
-  /** How much of the bottom edge the reader's chrome uses, for the host's own controls. */
-  setBottomInset(bottom: number): void;
-  /** The host's "Original Reddit" control was used. */
+  /** The host's own "Original Reddit" control was used. */
   onExit(listener: () => void): void;
 };
 
@@ -195,6 +193,11 @@ export type ReaderHost = {
    * replaces the listener.
    */
   onBack?(listener: () => boolean): void;
+  /**
+   * The offline reader's "Try Reddit": closes the reader and loads the site
+   * again. Absent when the reader can just navigate there itself.
+   */
+  leaveOffline?(): void;
 };
 
 export type PageHost = {

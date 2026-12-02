@@ -26,6 +26,7 @@ import {
 } from "../components/CommunityPanels";
 import { SubredditSheet } from "../components/Drawer";
 import { PostCard } from "../components/PostCard";
+import { BottomBar } from "../components/Relay";
 import { SortDropdown } from "../components/SortDropdown";
 import { useAccount } from "../lib/account";
 import { fetchAbout, fetchFeed, site } from "../lib/api";
@@ -339,7 +340,7 @@ export const FeedScreen = ({
     return () => observer.disconnect();
   }, [state.status, state.after, load]);
 
-  // The app bar stays at the top, and the sort strip sticks just below it.
+  // The app bar stays at the top, and the read-posts bar sticks just below it.
   const onScroll = () => {
     const el = scrollerRef.current;
     if (!el) return;
@@ -351,7 +352,7 @@ export const FeedScreen = ({
       const top =
         controls.getBoundingClientRect().top - el.getBoundingClientRect().top;
       setStuck(y > 0 && top <= (barRef.current?.offsetHeight ?? 56) + 1);
-    }
+    } else setStuck(false);
     const cached = feedCache.get(key);
     if (cached) cached.scrollTop = y;
   };
@@ -716,27 +717,13 @@ export const FeedScreen = ({
               </button>
             ) : null}
           </div>
-          <div
-            ref={controlsRef}
-            className={`feed-controls${stuck ? " is-stuck" : ""}`}
-          >
-            <div className="sort-row">
-              <SortDropdown sort={sort} timeframe={timeframe} onSort={onSort} />
-              <div className="sort-row-end">
-                <span className="sort-strip-divider" aria-hidden />
-                <button
-                  type="button"
-                  className={`filter-chip${hideRead ? " is-selected" : ""}`}
-                  data-ripple
-                  aria-pressed={hideRead}
-                  onClick={toggleHideRead}
-                >
-                  <Icon name={hideRead ? "check" : "hide"} />
-                  Hide read
-                </button>
-              </div>
-            </div>
-            {hideRead && readHiddenCount ? (
+          {/* Sort and Hide read are in the tray; the read-posts bar sticks
+              under the app bar. */}
+          {hideRead && readHiddenCount ? (
+            <div
+              ref={controlsRef}
+              className={`feed-controls${stuck ? " is-stuck" : ""}`}
+            >
               <div className="read-hidden-bar" role="status">
                 <Icon name={peek ? "eye" : "hide"} size={18} />
                 <span>
@@ -752,8 +739,8 @@ export const FeedScreen = ({
                   {peek ? "Hide" : "Show"}
                 </button>
               </div>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
 
           {state.status === "loading" ? (
             <Skeletons layout={prefs.layout} />
@@ -832,6 +819,17 @@ export const FeedScreen = ({
           ) : null}
         </div>
       </div>
+      <BottomBar
+        actions={[
+          <SortDropdown key="sort" bar sort={sort} timeframe={timeframe} onSort={onSort} />,
+          {
+            icon: hideRead ? "check" : "hide",
+            label: "Hide read",
+            pressed: hideRead,
+            onClick: toggleHideRead,
+          },
+        ]}
+      />
     </>
   );
 };

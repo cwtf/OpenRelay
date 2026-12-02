@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { PostSummary, SearchSort } from "../../shared/api";
 import { useNav } from "../app/nav";
 import { usePrefs } from "../app/prefs";
-import { Icon } from "../components/Icon";
+import { Icon, type IconName } from "../components/Icon";
 import { PostCard } from "../components/PostCard";
+import { BottomBar, ChoiceSheet } from "../components/Relay";
 import { fetchSearch, entryRoute, site } from "../lib/api";
 import { isDeleted, useDeletedVersion } from "../lib/deleted";
 import { sortLabel } from "../lib/format";
@@ -14,6 +15,14 @@ import { siteKey } from "../lib/site";
 const HISTORY = siteKey("search-history");
 
 const SORTS: SearchSort[] = ["relevance", "new", "top", "comments"];
+const label = (sort: SearchSort): string => sortLabel[sort] ?? sort;
+const SORT_ICONS: Record<SearchSort, IconName> = {
+  relevance: "star",
+  hot: "hot",
+  new: "new",
+  top: "top",
+  comments: "comment",
+};
 
 export const SearchScreen = ({ sub }: { sub: string }) => {
   const nav = useNav();
@@ -156,28 +165,7 @@ export const SearchScreen = ({ sub }: { sub: string }) => {
           data-layout={prefs.layout}
           style={{ paddingTop: 8 }}
         >
-          {query ? (
-            <nav className="sort-strip" aria-label="Sort results">
-              {SORTS.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  className={`filter-chip${sort === option ? " is-selected" : ""}`}
-                  data-ripple
-                  aria-pressed={sort === option}
-                  onClick={() => {
-                    if (option === sort) return;
-                    setStatus("loading");
-                    setPosts([]);
-                    setSort(option);
-                  }}
-                >
-                  {sort === option ? <Icon name="check" /> : null}
-                  {sortLabel[option]}
-                </button>
-              ))}
-            </nav>
-          ) : history.length ? (
+          {query ? null : history.length ? (
             <>
               <div className="sheet-section">Recent searches</div>
               <div className="sort-strip" style={{ flexWrap: "wrap" }}>
@@ -267,6 +255,35 @@ export const SearchScreen = ({ sub }: { sub: string }) => {
           ) : null}
         </div>
       </div>
+      <BottomBar
+        actions={[
+          {
+            icon: SORT_ICONS[sort],
+            label: label(sort),
+            title: `Sort results: ${label(sort)}`,
+            disabled: !query,
+            onClick: () =>
+              nav.openSheet((onClosed) => (
+                <ChoiceSheet
+                  title="Sort results"
+                  choices={SORTS.map((option) => ({
+                    value: option,
+                    label: label(option),
+                    icon: SORT_ICONS[option],
+                  }))}
+                  selected={sort}
+                  onPick={(option) => {
+                    if (option === sort) return;
+                    setStatus("loading");
+                    setPosts([]);
+                    setSort(option);
+                  }}
+                  onClosed={onClosed}
+                />
+              )),
+          },
+        ]}
+      />
     </>
   );
 };

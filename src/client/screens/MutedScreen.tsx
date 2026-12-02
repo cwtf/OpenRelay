@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNav } from "../app/nav";
 import { Icon, type IconName } from "../components/Icon";
-import { ScreenHeader } from "../components/Relay";
+import { BottomBar, ScreenHeader } from "../components/Relay";
 import { Sheet } from "../components/Sheet";
 import { site } from "../lib/api";
 import { hueOf, plural } from "../lib/format";
@@ -45,18 +45,6 @@ export const MutedScreen = () => {
       <ScreenHeader
         title="Muted communities"
         subtitle={muted.length ? `${muted.length} on ${site.name}` : `None on ${site.name}`}
-        actions={
-          <button
-            type="button"
-            className="icon-btn"
-            data-ripple
-            aria-label="Edit as text"
-            title="Edit as text"
-            onClick={nav.openMutedText}
-          >
-            <Icon name="edit" />
-          </button>
-        }
       />
       <div className="scroller">
         <form
@@ -136,6 +124,7 @@ export const MutedScreen = () => {
           </div>
         )}
       </div>
+      <BottomBar actions={[{ icon: "edit", label: "Edit as text", onClick: nav.openMutedText }]} />
     </>
   );
 };
@@ -282,26 +271,18 @@ export const MutedTextScreen = () => {
             ))}
           </ul>
         ) : null}
-        <div className="saved-text-tools" role="toolbar" aria-label="Text tools">
-          <button
-            type="button"
-            className="btn is-text"
-            onClick={() => void copyText(text, "List copied")}
-          >
-            <Icon name="copy" size={20} />
-            Copy all
-          </button>
-          <button
-            type="button"
-            className="btn is-text"
-            disabled={text === mutedText(muted)}
-            onClick={() => setText(mutedText(muted))}
-          >
-            <Icon name="refresh" size={20} />
-            Undo changes
-          </button>
-        </div>
       </div>
+      <BottomBar
+        actions={[
+          { icon: "copy", label: "Copy all", onClick: () => void copyText(text, "List copied") },
+          {
+            icon: "refresh",
+            label: "Undo changes",
+            disabled: text === mutedText(muted),
+            onClick: () => setText(mutedText(muted)),
+          },
+        ]}
+      />
     </>
   );
 };
