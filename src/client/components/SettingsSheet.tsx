@@ -7,7 +7,12 @@ import { useNav } from "../app/nav";
 import { canSwitchAccounts } from "../lib/accounts";
 import { AccountsSheet } from "./AccountSheets";
 import { sortLabel } from "../lib/format";
-import { toast } from "../lib/platform";
+import { openUrl, toast } from "../lib/platform";
+import {
+  checkForUpdates,
+  type UpdateCheck,
+  type UpdatePlatform,
+} from "../lib/updates";
 import { readPosts } from "../lib/storage";
 import { site } from "../lib/api";
 import { useMutedCommunities } from "../lib/muted";
@@ -130,6 +135,70 @@ const InboxNotificationsToggle = ({
       value={enabled}
       onChange={(value) => void change(value)}
     />
+  );
+};
+
+const VERSION = __OPENRELAY_VERSION__;
+
+const updatePlatform = (): UpdatePlatform => {
+  const host = readerHost().name;
+  if (host === "android") return "android";
+  if (host === "electron") return "desktop";
+  return /Firefox\//.test(navigator.userAgent) ? "firefox" : "chrome";
+};
+
+type UpdateState =
+  | { status: "idle" | "checking" | "failed" }
+  | UpdateCheck;
+
+/**
+ * Asks GitHub for the latest release, only when pressed. A newer one turns
+ * the row into a link to this platform's package.
+ */
+const CheckForUpdates = () => {
+  const [state, setState] = useState<UpdateState>({ status: "idle" });
+  const check = async () => {
+    setState({ status: "checking" });
+    try {
+      setState(
+        await checkForUpdates(
+          VERSION,
+          updatePlatform(),
+          /Windows/.test(navigator.userAgent),
+        ),
+      );
+    } catch {
+      setState({ status: "failed" });
+    }
+  };
+  const hint =
+    state.status === "checking"
+      ? "Checking GitHub…"
+      : state.status === "failed"
+        ? "Couldn't reach GitHub. Try again later"
+        : state.status === "current"
+          ? `Version ${VERSION} is the latest`
+          : state.status === "available"
+            ? `Version ${state.latest} is out (you have ${VERSION}). Tap to download it`
+            : `Version ${VERSION}. Asks GitHub for the latest release`;
+  return (
+    <button
+      type="button"
+      className="sheet-item"
+      data-ripple
+      disabled={state.status === "checking"}
+      onClick={() =>
+        state.status === "available" ? openUrl(state.url) : void check()
+      }
+    >
+      <Icon name={state.status === "available" ? "download" : "refresh"} />
+      <span className="label">
+        {state.status === "available" ? "Update available" : "Check for updates"}
+        <span className="hint" aria-live="polite">
+          {hint}
+        </span>
+      </span>
+    </button>
   );
 };
 
@@ -464,6 +533,9 @@ export const SettingsSheet = ({ onClosed }: { onClosed: () => void }) => {
             value={prefs.reduceMotion}
             onChange={set("reduceMotion")}
           />
+
+          <div className="sheet-section">About</div>
+          <CheckForUpdates />
           <p
             style={{
               padding: "8px 20px 0",

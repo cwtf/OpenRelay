@@ -2,10 +2,15 @@ import { build } from "vite";
 import { copyFile, cp, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 const root = resolve(import.meta.dirname, "..");
+const manifest = JSON.parse(
+  await readFile(resolve(root, "public/manifest.json"), "utf8"),
+);
 await build({
   configFile: false,
   root: resolve(root, "src/client"),
   base: "./",
+  // Settings' "Check for updates" compares this with GitHub's latest release.
+  define: { __OPENRELAY_VERSION__: JSON.stringify(manifest.version) },
   build: {
     outDir: resolve(root, "dist"),
     emptyOutDir: true,
@@ -29,9 +34,6 @@ for (const entry of ["content", "background"]) {
     },
   });
 }
-const manifest = JSON.parse(
-  await readFile(resolve(root, "public/manifest.json"), "utf8"),
-);
 await copyFile(
   resolve(root, "public/manifest.json"),
   resolve(root, "dist/manifest.json"),
