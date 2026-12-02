@@ -313,7 +313,7 @@ export type Prefs = {
   showThumbnails: boolean;
   /** Relay's "Compact Crosspost Layout": one link to the original instead of its card. */
   compactCrossposts: boolean;
-  /** Hide posts you've read from feeds; the feed's "Hide read" chip overrides it per feed. */
+  /** Hide posts you've read from feeds; the feed's "Hide read" button overrides it per feed. */
   hideRead: boolean;
   /** Also mark posts read once they scroll off the top of a feed. */
   markReadOnScroll: boolean;

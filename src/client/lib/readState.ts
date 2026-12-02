@@ -25,7 +25,7 @@ export const onMarkedRead = (listener: (id: string) => void): (() => void) => {
 export const readAmong = (posts: readonly { id: string }[]): Set<string> =>
   new Set(posts.filter((post) => readPosts.has(post.id)).map((post) => post.id));
 
-// Feeds whose "Hide read" chip differs from the Settings default, by name.
+// Feeds whose "Hide read" button differs from the Settings default, by name.
 const overridesKey = () => siteKey("hide-read-feeds");
 
 const overrides = (): Record<string, boolean> => {

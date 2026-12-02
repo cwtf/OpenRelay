@@ -318,7 +318,7 @@ export const SettingsSheet = ({ onClosed }: { onClosed: () => void }) => {
           <div className="sheet-section">Read posts</div>
           <Toggle
             label="Hide read posts"
-            hint="In every feed. A feed's Hide read chip changes it for that feed"
+            hint="In every feed. A feed's Hide read button changes it for that feed"
             value={prefs.hideRead}
             onChange={set("hideRead")}
           />

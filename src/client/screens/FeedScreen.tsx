@@ -238,9 +238,7 @@ export const FeedScreen = ({
     readPosts.getVersion,
   );
   const [raised, setRaised] = useState(false);
-  const [stuck, setStuck] = useState(false);
   const barRef = useRef<HTMLElement>(null);
-  const controlsRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(
     async (
@@ -340,19 +338,12 @@ export const FeedScreen = ({
     return () => observer.disconnect();
   }, [state.status, state.after, load]);
 
-  // The app bar stays at the top, and the read-posts bar sticks just below it.
+  // The app bar stays at the top; it gets a divider once the feed scrolls.
   const onScroll = () => {
     const el = scrollerRef.current;
     if (!el) return;
     const y = el.scrollTop;
     setRaised(y > 4);
-    // Pinned under the app bar: it takes over the bar's divider.
-    const controls = controlsRef.current;
-    if (controls) {
-      const top =
-        controls.getBoundingClientRect().top - el.getBoundingClientRect().top;
-      setStuck(y > 0 && top <= (barRef.current?.offsetHeight ?? 56) + 1);
-    } else setStuck(false);
     const cached = feedCache.get(key);
     if (cached) cached.scrollTop = y;
   };
@@ -573,7 +564,7 @@ export const FeedScreen = ({
     <>
       <header
         ref={barRef}
-        className={`appbar is-pinned${raised && !stuck ? " is-raised" : ""}`}
+        className={`appbar is-pinned${raised ? " is-raised" : ""}`}
       >
         <button
           type="button"
@@ -717,31 +708,6 @@ export const FeedScreen = ({
               </button>
             ) : null}
           </div>
-          {/* Sort and Hide read are in the tray; the read-posts bar sticks
-              under the app bar. */}
-          {hideRead && readHiddenCount ? (
-            <div
-              ref={controlsRef}
-              className={`feed-controls${stuck ? " is-stuck" : ""}`}
-            >
-              <div className="read-hidden-bar" role="status">
-                <Icon name={peek ? "eye" : "hide"} size={18} />
-                <span>
-                  {readHiddenCount} read {readHiddenCount === 1 ? "post" : "posts"}{" "}
-                  {peek ? "shown" : "hidden"}
-                </span>
-                <button
-                  type="button"
-                  className="read-hidden-action"
-                  data-ripple
-                  onClick={() => setPeek((current) => !current)}
-                >
-                  {peek ? "Hide" : "Show"}
-                </button>
-              </div>
-            </div>
-          ) : null}
-
           {state.status === "loading" ? (
             <Skeletons layout={prefs.layout} />
           ) : null}
@@ -823,9 +789,14 @@ export const FeedScreen = ({
         actions={[
           <SortDropdown key="sort" bar sort={sort} timeframe={timeframe} onSort={onSort} />,
           {
-            icon: hideRead ? "check" : "hide",
+            icon: "hide",
             label: "Hide read",
+            // The badge counts the read posts it leaves out of this feed.
+            title: readHiddenCount
+              ? `Hide read: ${readHiddenCount} read ${readHiddenCount === 1 ? "post" : "posts"} hidden`
+              : "Hide read",
             pressed: hideRead,
+            badge: hiding ? readHiddenCount : 0,
             onClick: toggleHideRead,
           },
         ]}

@@ -362,29 +362,11 @@
   color: var(--text-2);
 }
 
-/* The feed's app bar stays put and its read-posts bar sticks just below
-   it. Both are solid: posts scroll under them all the time. */
+/* The feed's app bar stays put, solid: posts scroll under it all the time. */
 .appbar.is-pinned {
   background: var(--surface);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-}
-
-.feed-controls {
-  position: sticky;
-  top: var(--appbar-h);
-  z-index: 10;
-  padding-top: 2px;
-  background: var(--bg);
-  transition: box-shadow 150ms;
-}
-
-.feed-controls.is-stuck {
-  box-shadow: 0 1px 0 var(--divider);
-}
-
-.feed[data-layout='cards'] .feed-controls {
-  margin: 0 -8px;
 }
 
 .sort-strip {
@@ -468,35 +450,6 @@
     opacity: 0;
     transform: scale(0.96) translateY(-4px);
   }
-}
-
-.read-hidden-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 16px 10px;
-  padding: 4px 4px 4px 12px;
-  border-radius: 10px;
-  background: var(--primary-soft);
-  color: var(--on-primary-soft);
-  font-size: calc(13px * var(--ts));
-}
-
-.feed[data-layout='cards'] .read-hidden-bar {
-  margin-bottom: 6px;
-}
-
-.read-hidden-bar > span {
-  flex: 1;
-  min-width: 0;
-}
-
-.read-hidden-action {
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 8px;
-  font-weight: 600;
-  color: var(--primary);
 }
 
 .sort-strip::-webkit-scrollbar {
@@ -3314,6 +3267,7 @@ button.appbar-title {
 }
 
 .bar-btn {
+  position: relative;
   flex: 1;
   min-width: 0;
   height: 52px;
@@ -3341,6 +3295,24 @@ button.appbar-title {
 
 .bar-btn:disabled {
   opacity: 0.45;
+}
+
+/* A count on a tray button, such as the read posts Hide read leaves out. */
+.bar-badge {
+  position: absolute;
+  top: 3px;
+  left: calc(50% + 6px);
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
 }
 
 /* A toggle that's on, such as the feed's Hide read. */

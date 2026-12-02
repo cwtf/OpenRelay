@@ -1028,6 +1028,18 @@ try {
   await page.screenshot({ path: resolve(out, "feed-sort-menu.png") });
   await sortMenu.press("Escape");
   await sortMenu.waitFor({ state: "detached" });
+  // Hide read is a toggle; while on, a badge counts the read posts it hides.
+  // The post opened earlier is read, so turning it on hides and counts it.
+  const hideRead = feedBar.getByRole("button", { name: "Hide read" });
+  assert.equal(await hideRead.getAttribute("aria-pressed"), "false");
+  await hideRead.click();
+  const hideReadOn = feedBar.getByRole("button", { name: "Hide read: 1 read post hidden" });
+  assert.equal(await hideReadOn.getAttribute("aria-pressed"), "true");
+  assert.equal(await feedBar.locator(".bar-badge").textContent(), "1");
+  await page.screenshot({ path: resolve(out, "feed-hide-read.png") });
+  await hideReadOn.click();
+  await feedBar.getByRole("button", { name: "Hide read", exact: true, pressed: false }).waitFor();
+  assert.equal(await feedBar.locator(".bar-badge").count(), 0);
   await feedBar.getByRole("button", { name: "Original Reddit" }).click();
   await page.waitForFunction(() => !document.body.inert);
   assert.equal(await page.locator("#openrelay-extension").isVisible(), false);

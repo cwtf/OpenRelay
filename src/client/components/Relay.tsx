@@ -81,6 +81,8 @@ export type BarAction = {
   title?: string | undefined;
   /** A toggle: shown highlighted while on. */
   pressed?: boolean | undefined;
+  /** A count shown on the button; 0 or absent shows none. */
+  badge?: number | undefined;
 };
 
 /** Leave the reader for the site's own page, or offline, try loading the site. */
@@ -115,6 +117,11 @@ const BarButton = ({ action }: { action: BarAction }) => (
   >
     <Icon name={action.icon} />
     <span>{action.label}</span>
+    {action.badge ? (
+      <span className="bar-badge" aria-hidden>
+        {action.badge > 99 ? "99+" : action.badge}
+      </span>
+    ) : null}
   </button>
 );
 
