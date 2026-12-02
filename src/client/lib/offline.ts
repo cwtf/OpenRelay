@@ -33,8 +33,11 @@ export { offlineMode };
 const COMMENT_LIMIT = 200;
 /** Pause between posts, to stay clear of Reddit's rate limit. */
 const PAUSE_MS = 1100;
-/** How many posts "Save feed for offline" can save at a time. */
-export const FEED_SAVE_COUNTS = [10, 25, 50, 100] as const;
+/**
+ * Further feed pages "Save feed for offline" reads (25 posts each): enough for
+ * its 500 (`FEED_SAVE_MAX`) when saved or hidden posts are skipped on the way.
+ */
+const FEED_PAGES = 40;
 /** Images saved with one post (a gallery's first ones, comment images last). */
 const FILE_LIMIT = 40;
 const POST_BYTES_LIMIT = 40 * 1024 * 1024;
@@ -319,6 +322,7 @@ export const saveFeedOffline = (
         ...(textPosts ? { only: (post: PostSummary) => post.media.kind === "self" } : {}),
         more: (after) => fetchFeed(shown.sub, shown.sort, shown.timeframe, after),
         beforePage: pause,
+        maxPages: FEED_PAGES,
       });
     },
     media,

@@ -251,8 +251,12 @@ const saveFeed = async (app, option, done, { count, media, during } = {}) => {
   await openSaveFeed(app);
   await page.waitForTimeout(400); // Let the sheet finish sliding in.
   await page.screenshot({ path: resolve(out, "offline-save-feed.png") });
-  const opened = await app.getByRole("radio", { checked: true }).textContent();
-  if (count) await app.getByRole("radio", { name: count, exact: true }).click();
+  const box = app.getByRole("spinbutton", { name: "Number of posts to save" });
+  const opened = await box.inputValue();
+  if (count) {
+    await box.fill(count);
+    await box.blur();
+  }
   if (media !== undefined) await mediaSwitches(app, media);
   await app.getByRole("button", { name: option }).click();
   await during?.();
@@ -297,6 +301,27 @@ try {
   await app.getByRole("button", { name: "More actions" }).first().click();
   await app.getByRole("button", { name: /Update offline copy/ }).waitFor();
   await app.getByRole("button", { name: "Remove offline copy" }).waitFor();
+  await page.keyboard.press("Escape");
+
+  // How many: the number box and the slider follow each other, a big save
+  // says what it costs, and a number past 500 is brought back to it.
+  await openSaveFeed(app);
+  const slider = app.getByRole("slider", { name: "Posts to save" });
+  const box = app.getByRole("spinbutton", { name: "Number of posts to save" });
+  const note = app.locator(".count-note");
+  assert.equal(await box.inputValue(), "25");
+  await slider.press("End");
+  assert.equal(await box.inputValue(), "500");
+  assert.match(await note.textContent(), /^About \d+ min and roughly .+ Keep OpenRelay open/);
+  await box.fill("37");
+  assert.equal(await slider.getAttribute("aria-valuetext"), "37 posts");
+  assert.equal(await note.textContent(), "");
+  await box.fill("900");
+  assert.match(await note.textContent(), /Enter a number from 1 to 500/);
+  await box.blur();
+  assert.equal(await box.inputValue(), "500");
+  await box.fill("25");
+  await box.blur();
   await page.keyboard.press("Escape");
 
   // From the feed, text posts only: the loaded one is saved already, so the

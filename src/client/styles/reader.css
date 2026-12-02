@@ -2372,6 +2372,49 @@ button.post-action {
   accent-color: var(--primary);
 }
 
+/* "Save feed for offline": the slider with its number box at the right. */
+.range.count-range {
+  padding-bottom: 4px;
+}
+
+.range .count-input {
+  flex: none;
+  width: 72px;
+  height: 36px;
+  padding: 0 6px;
+  border: 1px solid var(--outline);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.range .count-input:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.range .count-input[aria-invalid='true'] {
+  border-color: var(--warn);
+}
+
+.count-note {
+  padding: 0 20px 8px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.count-note:empty {
+  display: none;
+}
+
+.count-note.is-error {
+  color: var(--warn);
+}
+
 .text-preview {
   margin: 0 20px 6px;
   padding: 10px 12px;

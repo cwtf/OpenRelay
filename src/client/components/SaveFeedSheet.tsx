@@ -1,7 +1,17 @@
+import { useState } from "react";
 import { usePrefs } from "../app/prefs";
+import {
+  COUNT_STOPS,
+  FEED_SAVE_MAX,
+  FEED_SAVE_MIN,
+  clampCount,
+  parseCount,
+  saveEstimate,
+  stopAt,
+  stopIndex,
+} from "../lib/feedCount";
 import { plural } from "../lib/format";
 import {
-  FEED_SAVE_COUNTS,
   TEXT_ONLY,
   saveFeedOffline,
   stopSaving,
@@ -10,7 +20,7 @@ import {
 } from "../lib/offline";
 import { secondsLeft, timeLeftLabel, type SaveProgress } from "../lib/saveProgress";
 import { Icon } from "./Icon";
-import { Segmented, Toggle } from "./SettingsSheet";
+import { Toggle } from "./SettingsSheet";
 import { Sheet, SheetItem } from "./Sheet";
 
 /** "12 of 50 · about 2 min left", or what it's doing before that. */
@@ -136,10 +146,16 @@ export const SaveFeedSheet = ({
   onClosed: () => void;
 }) => {
   const { prefs, update } = usePrefs();
-  const count = FEED_SAVE_COUNTS.includes(prefs.offlineFeedCount as never)
-    ? prefs.offlineFeedCount
-    : 25;
+  const count = parseCount(prefs.offlineFeedCount) ?? 25;
+  // What's in the number box, which may be half typed (or out of range).
+  const [typed, setTyped] = useState(String(count));
+  const typedCount = parseCount(typed);
+  const setCount = (next: number) => {
+    setTyped(String(next));
+    update({ offlineFeedCount: next });
+  };
   const media = { images: prefs.offlineImages, videos: prefs.offlineVideos };
+  const estimate = saveEstimate(count, media);
   const withMedia =
     media.images && media.videos
       ? "with images and videos"
@@ -159,12 +175,41 @@ export const SaveFeedSheet = ({
         return (
           <>
             <div className="sheet-section">How many</div>
-            <Segmented
-              label="Posts to save"
-              value={String(count)}
-              onChange={(value) => update({ offlineFeedCount: Number(value) })}
-              options={FEED_SAVE_COUNTS.map((n) => ({ value: String(n), label: String(n) }))}
-            />
+            <div className="range count-range">
+              <input
+                type="range"
+                min={0}
+                max={COUNT_STOPS.length - 1}
+                step={1}
+                value={stopIndex(count)}
+                aria-label="Posts to save"
+                aria-valuetext={plural(count, "post")}
+                onChange={(event) => setCount(stopAt(Number(event.target.value)))}
+              />
+              <input
+                className="count-input"
+                type="number"
+                inputMode="numeric"
+                min={FEED_SAVE_MIN}
+                max={FEED_SAVE_MAX}
+                value={typed}
+                aria-label="Number of posts to save"
+                aria-invalid={typedCount === null}
+                onChange={(event) => {
+                  setTyped(event.target.value);
+                  const next = parseCount(event.target.value);
+                  if (next !== null) update({ offlineFeedCount: next });
+                }}
+                onBlur={() => setCount(clampCount(typed, count))}
+              />
+            </div>
+            <div className={`count-note${typedCount === null ? " is-error" : ""}`}>
+              {typedCount === null
+                ? `Enter a number from ${FEED_SAVE_MIN} to ${FEED_SAVE_MAX}`
+                : estimate
+                  ? `${estimate}. Keep OpenRelay open until it's done.`
+                  : null}
+            </div>
             <div className="sheet-section">Include</div>
             <Toggle
               icon="image"
