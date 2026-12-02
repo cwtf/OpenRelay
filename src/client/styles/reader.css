@@ -211,7 +211,8 @@
   align-items: center;
   gap: 4px;
   padding: 0 6px 0 8px;
-  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  /* The same colour as the bottom tray. */
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: saturate(1.4) blur(14px);
   -webkit-backdrop-filter: saturate(1.4) blur(14px);
   border-bottom: 1px solid transparent;
@@ -226,7 +227,7 @@
 .appbar.is-static {
   position: relative;
   flex: none;
-  background: var(--bg);
+  background: var(--surface);
 }
 
 .appbar-title {
@@ -364,7 +365,7 @@
 /* The feed's app bar stays put and its read-posts bar sticks just below
    it. Both are solid: posts scroll under them all the time. */
 .appbar.is-pinned {
-  background: var(--bg);
+  background: var(--surface);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
