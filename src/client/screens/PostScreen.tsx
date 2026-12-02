@@ -218,21 +218,6 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
     wantsThumb(p) &&
     p.media.kind !== "poll";
   const scrollerRef = useRef<HTMLDivElement>(null);
-  /** The archive bar on a removed post sticks above the comments bar, which
-   *  then sticks just below it, so it needs the bar's (wrapping) height. */
-  const [archiveBar, setArchiveBar] = useState<HTMLDivElement | null>(null);
-  const [archiveBarHeight, setArchiveBarHeight] = useState(0);
-  useLayoutEffect(() => {
-    if (!archiveBar) {
-      setArchiveBarHeight(0);
-      return;
-    }
-    const observer = new ResizeObserver(() =>
-      setArchiveBarHeight(archiveBar.offsetHeight),
-    );
-    observer.observe(archiveBar);
-    return () => observer.disconnect();
-  }, [archiveBar]);
   const [post, setPost] = useState<PostDetail | PostSummary | null>(
     seed ?? null,
   );
@@ -1041,7 +1026,7 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
     // The bar sticks to the top like the comments bar; the note scrolls away.
     return (
       <>
-        <div className="archive-restore" ref={setArchiveBar}>
+        <div className="archive-restore">
           <div className={`archive-bar${failed ? " is-error" : ""}`} role="status">
             {restore.status === "loading" ? (
               <span className="spinner" aria-hidden />
@@ -1128,6 +1113,21 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
     );
   };
   const commentCount = post?.comments ?? 0;
+  const expandAll = () => {
+    captureLayout();
+    setCollapsed(new Set());
+  };
+  const collapseAll = () => {
+    if (!tree) return;
+    captureLayout();
+    setCollapsed(
+      new Set(
+        tree
+          .filter((node) => node.replies.length || node.moreReplies)
+          .map((node) => node.id),
+      ),
+    );
+  };
 
   return (
     <MarkdownContext.Provider value={markdownActions}>
@@ -1184,6 +1184,16 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
                 {plural(commentCount, "comment")} · {sortLabel[sort]}
               </span>
             </div>
+            <button
+              type="button"
+              className="icon-btn"
+              data-ripple
+              aria-label="Find in comments"
+              title="Find in comments"
+              onClick={() => setSearch({ open: true, query: "" })}
+            >
+              <Icon name="search" />
+            </button>
           </>
         )}
       </header>
@@ -1306,47 +1316,6 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
           </section>
         )}
 
-        <div
-          className="comments-bar"
-          style={postRemoved && archiveBarHeight ? { top: archiveBarHeight } : undefined}
-        >
-          <span className="label">Comments</span>
-          <button type="button" className="sort-btn" onClick={openSortSheet}>
-            {sortLabel[sort]}
-            <Icon name="chevronDown" size={18} />
-          </button>
-          <span className="grow" />
-          {collapsed.size ? (
-            <button
-              type="button"
-              className="btn is-text"
-              onClick={() => {
-                captureLayout();
-                setCollapsed(new Set());
-              }}
-            >
-              Expand all
-            </button>
-          ) : tree && tree.length > 1 ? (
-            <button
-              type="button"
-              className="btn is-text"
-              onClick={() => {
-                captureLayout();
-                setCollapsed(
-                  new Set(
-                    tree
-                      .filter((node) => node.replies.length || node.moreReplies)
-                      .map((node) => node.id),
-                  ),
-                );
-              }}
-            >
-              Collapse all
-            </button>
-          ) : null}
-        </div>
-
         <div className="comments" aria-live="polite" ref={listRef}>
           {status === "loading" && !tree
             ? Array.from({ length: 5 }, (_, index) => (
@@ -1438,64 +1407,75 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
         </div>
       </div>
 
-      <div
-        className={`comment-nav${tree && tree.length ? "" : " is-hidden"}${navMode === "me" && !(search.open && highlight) ? " is-self" : ""}`}
-        role="toolbar"
-        aria-label="Comment navigation"
-      >
-        <button
-          type="button"
-          className="icon-btn"
-          data-ripple
-          aria-label="Previous"
-          onClick={() => jump(-1)}
-        >
-          <Icon name="chevronUp" />
-        </button>
-        {search.open && highlight ? (
-          <span className="mode">
-            <Icon name="search" /> Match
-          </span>
-        ) : (
-          <button
-            type="button"
-            className="mode"
-            data-ripple
-            aria-label={`Navigation mode: ${navEntry.description}. Tap to switch`}
-            onClick={() => {
-              const next: NavMode =
-                navMode === "top" ? "op" : navMode === "op" && me ? "me" : "top";
-              setNavMode(next);
-              toast(
-                `Jumping between ${next === "top" ? "threads" : NAV_MODES.find((entry) => entry.mode === next)!.description}`,
-              );
-            }}
-          >
-            <Icon name={navEntry.icon} />
-            {navEntry.label}
-          </button>
-        )}
-        <button
-          type="button"
-          className="icon-btn"
-          data-ripple
-          aria-label="Next"
-          onClick={() => jump(1)}
-        >
-          <Icon name="chevronDown" />
-        </button>
-      </div>
       <BottomBar
+        original={false}
         actions={[
           {
-            icon: "search",
-            label: "Find",
-            title: "Find in comments",
-            pressed: search.open,
-            onClick: () =>
-              setSearch(search.open ? { open: false, query: "" } : { open: true, query: "" }),
+            icon: "sort",
+            label: sortLabel[sort] ?? "Sort",
+            title: `Sort comments: ${sortLabel[sort] ?? sort}`,
+            onClick: openSortSheet,
           },
-          { icon: "sort", label: "Sort", title: "Sort comments", onClick: openSortSheet },
+          collapsed.size
+            ? { icon: "collapse", label: "Expand all", onClick: expandAll }
+            : {
+                icon: "fold",
+                label: "Collapse all",
+                disabled: !(tree && tree.length > 1),
+                onClick: collapseAll,
+              },
+          ...(tree && tree.length
+            ? [
+                <div
+                  key="comment-nav"
+                  className={`comment-nav${navMode === "me" && !(search.open && highlight) ? " is-self" : ""}`}
+                  role="toolbar"
+                  aria-label="Comment navigation"
+                >
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    data-ripple
+                    aria-label="Previous"
+                    onClick={() => jump(-1)}
+                  >
+                    <Icon name="chevronUp" />
+                  </button>
+                  {search.open && highlight ? (
+                    <span className="mode">
+                      <Icon name="search" /> Match
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="mode"
+                      data-ripple
+                      aria-label={`Navigation mode: ${navEntry.description}. Tap to switch`}
+                      onClick={() => {
+                        const next: NavMode =
+                          navMode === "top" ? "op" : navMode === "op" && me ? "me" : "top";
+                        setNavMode(next);
+                        toast(
+                          `Jumping between ${next === "top" ? "threads" : NAV_MODES.find((entry) => entry.mode === next)!.description}`,
+                        );
+                      }}
+                    >
+                      <Icon name={navEntry.icon} />
+                      {navEntry.label}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    data-ripple
+                    aria-label="Next"
+                    onClick={() => jump(1)}
+                  >
+                    <Icon name="chevronDown" />
+                  </button>
+                </div>,
+              ]
+            : []),
           {
             icon: "more",
             label: "More",

@@ -121,19 +121,23 @@ const BarButton = ({ action }: { action: BarAction }) => (
 /**
  * Relay's bottom app bar: evenly spaced icon-over-label buttons. Every screen
  * has one, led by "Original" (back to the site's own page). In the dual-pane
- * layout only the list side leads with it, so it shows once.
+ * layout only the list side leads with it, so it shows once; the post screen
+ * leaves it out everywhere (`original={false}`).
  */
 export const BottomBar = ({
   actions,
   fab,
   fabIndex = actions.length,
+  original = true,
 }: {
   /** Buttons, or a ready-made element (such as the feed's sort menu). */
   actions: (BarAction | ReactElement)[];
   fab?: BarAction | undefined;
   fabIndex?: number;
+  original?: boolean;
 }) => {
-  const lead = usePane() === "detail" ? null : leadAction();
+  const pane = usePane();
+  const lead = original && pane !== "detail" ? leadAction() : null;
   const items: ReactNode[] = [lead, ...actions].map((action, index) =>
     action === null ? null : isValidElement(action) ? (
       <Fragment key={action.key ?? index}>{action}</Fragment>
