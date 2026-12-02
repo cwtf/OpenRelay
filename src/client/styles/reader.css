@@ -3146,6 +3146,15 @@ img.avatar {
   max-height: none;
 }
 
+/* The stage pans the track horizontally (touch-action: pan-x), which applies
+   inside the video's own controls too: the browser took a drag along the seek
+   bar for a swipe and cancelled it mid-seek, leaving Android's controls laid
+   out at the wrong width. Drags that start on a slider belong to the player. */
+.viewer-stage video::-webkit-media-controls-timeline,
+.viewer-stage video::-webkit-media-controls-volume-slider {
+  touch-action: none;
+}
+
 .viewer-chrome {
   transition: opacity 200ms;
 }
