@@ -226,7 +226,7 @@ const InlineImage = ({
   /** What the body refers to: the image's ID (`giphy|<id>`) or its URL. */
   target?: string;
 }) => {
-  const { onImage, onLink, saveImages } = useContext(MarkdownContext);
+  const { onImage, saveImages } = useContext(MarkdownContext);
   const [failed, setFailed] = useState(false);
   const [size, setSize] = useState<{ width: number; height: number }>();
   // Shown once the image has loaded, when it's big enough.
@@ -245,10 +245,9 @@ const InlineImage = ({
           event.stopPropagation();
           onImage(url, shown, savableHere(target, url, shown));
         }}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          onLink(url);
-        }}
+        // A long press or right click does nothing (it used to open the
+        // image in a new tab).
+        onContextMenu={(event) => event.preventDefault()}
       >
         {media?.mp4 ? (
           <InlineVideo
@@ -291,7 +290,7 @@ const InlineImage = ({
  * stream when it lists the video.
  */
 const CommentVideo = ({ url, id }: { url: string; id: string }) => {
-  const { onImage, onLink } = useContext(MarkdownContext);
+  const { onImage } = useContext(MarkdownContext);
   const listed = useContext(MediaContext)?.[id];
   const video: InlineMedia = {
     url,
@@ -307,10 +306,7 @@ const CommentVideo = ({ url, id }: { url: string; id: string }) => {
         event.stopPropagation();
         onImage(url, video);
       }}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        onLink(url);
-      }}
+      onContextMenu={(event) => event.preventDefault()}
     >
       <span className="md-video-play">
         <Icon name="play" size={18} />
