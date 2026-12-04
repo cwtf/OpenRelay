@@ -3041,6 +3041,7 @@ img.avatar {
 }
 
 .viewer-stage {
+  position: relative;
   width: 100%;
   height: 100%;
   display: grid;
@@ -3072,10 +3073,16 @@ img.avatar {
   max-height: none;
 }
 
-/* The stage pans the track horizontally (touch-action: pan-x), which applies
-   inside the video's own controls too: the browser took a drag along the seek
-   bar for a swipe and cancelled it mid-seek, leaving Android's controls laid
-   out at the wrong width. Drags that start on a slider belong to the player. */
+/* Center videos with native controls outside grid layout. Android WebView can
+   recalculate the overlay at half width during a seek on a centered grid item. */
+.viewer-stage video.is-fit[controls] {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  height: min(100cqh, 100cqw / var(--ratio));
+}
+
+/* Keep drags on the native sliders from panning the gallery track. */
 .viewer-stage video::-webkit-media-controls-timeline,
 .viewer-stage video::-webkit-media-controls-volume-slider {
   touch-action: none;
