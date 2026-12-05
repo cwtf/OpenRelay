@@ -1061,6 +1061,37 @@ try {
   await page.screenshot({ path: resolve(out, "drawer-home.png") });
   await app.locator("body").press("Escape");
   await app.locator(".has-drawer").waitFor({ state: "detached" });
+  // A community opened from a post opens over it, and back returns to the
+  // post, then to Home, in the app and in the browser's history alike.
+  await page.setViewportSize({ width: 420, height: 860 });
+  await app.locator(".app:not(.is-dual)").waitFor();
+  await app.getByRole("button", { name: post.title, exact: true }).first().click();
+  const postScreen = app.locator(".screen.screen-shadow", { has: app.locator(".post-head") });
+  await postScreen.waitFor();
+  await app.locator(".screen.is-entering").waitFor({ state: "detached" });
+  await postScreen.getByRole("button", { name: "Post actions" }).click();
+  await app.locator(".sheet-item", { hasText: "Go to r/test" }).click();
+  const communityScreen = app.locator(".screen.screen-shadow", {
+    has: app.locator(".feed-banner", { hasText: "Test community" }),
+  });
+  await communityScreen.waitFor();
+  await app.locator(".screen.is-entering").waitFor({ state: "detached" });
+  assert.equal(await postScreen.getAttribute("aria-hidden"), "true");
+  await communityScreen.getByRole("button", { name: "Back" }).click();
+  await communityScreen.waitFor({ state: "detached" });
+  assert.equal(await postScreen.getAttribute("aria-hidden"), null);
+  await postScreen.getByRole("button", { name: "Post actions" }).click();
+  await app.locator(".sheet-item", { hasText: "Go to r/test" }).click();
+  await communityScreen.waitFor();
+  await app.locator(".screen.is-entering").waitFor({ state: "detached" });
+  await app.evaluate(() => history.back());
+  await communityScreen.waitFor({ state: "detached" });
+  await app.evaluate(() => history.back());
+  await postScreen.waitFor({ state: "detached" });
+  assert.equal(await app.locator(".screen.is-feed.is-covered").count(), 0);
+  assert.equal(await app.locator(".screen.is-feed .appbar-title .name").textContent(), "Home");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await app.locator(".app.is-dual").waitFor();
   // A picture that fails to load falls back to the initial.
   await page.goto("https://www.reddit.com/r/broken/");
   app = await reader();

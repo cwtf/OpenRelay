@@ -82,6 +82,7 @@ type Route =
       seed?: PostSummary | undefined;
       focus?: string | undefined;
     }
+  | { kind: "community"; sub: string }
   | { kind: "search"; sub: string }
   | { kind: "profile"; user: string }
   | { kind: "profile-search"; user: string }
@@ -114,6 +115,7 @@ const bySeq = (a: Entry, b: Entry) => seq(a) - seq(b);
  * beside them. Compose screens are activities in Relay and stay full screen.
  */
 const LIST_ROUTES = new Set<Route["kind"]>([
+  "community",
   "search",
   "profile",
   "profile-search",
@@ -124,6 +126,38 @@ const LIST_ROUTES = new Set<Route["kind"]>([
   "offline",
 ]);
 const isListRoute = (route: Route) => LIST_ROUTES.has(route.kind);
+
+/** The community shown by the top-most open community screen, if any. */
+const topCommunity = (entries: Entry[]): string | null => {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!;
+    if (entry.phase !== "exiting" && entry.route.kind === "community")
+      return entry.route.sub;
+  }
+  return null;
+};
+
+/**
+ * A community opened over another screen: a feed with its own sort, whose
+ * back arrow returns to the screen it was opened from.
+ */
+const CommunityScreen = ({ sub }: { sub: string }) => {
+  const { session } = useNav();
+  const [sort, setSort] = useState<FeedSort>(session.defaultSort);
+  const [timeframe, setTimeframe] = useState<Timeframe>(entryRoute.timeframe);
+  return (
+    <FeedScreen
+      sub={sub}
+      sort={sort}
+      timeframe={timeframe}
+      stacked
+      onSort={(nextSort, nextTime) => {
+        setSort(nextSort);
+        setTimeframe(nextTime);
+      }}
+    />
+  );
+};
 
 /** The page URL's post or search, opened over the feed once at start. */
 const initialStack = (): Entry[] => {
@@ -246,7 +280,8 @@ const Reader = ({ init }: { init: InitResponse }) => {
     }),
     [init],
   );
-  const [current, setCurrent] = useState(init.subreddit);
+  /** The base feed's community; links open others as screens over it. */
+  const [base, setBase] = useState(init.subreddit);
   const [sort, setSort] = useState<FeedSort>(init.defaultSort);
   const [timeframe, setTimeframe] = useState<Timeframe>(entryRoute.timeframe);
   const [stack, setStack] = useState<Entry[]>(initialStack);
@@ -508,17 +543,59 @@ const Reader = ({ init }: { init: InitResponse }) => {
     (name: string) => {
       if (leftForInstance(isLemmyName(name), () => lemmyActorUrl("c", name)))
         return;
-      setCurrent(name);
+      if (offlineMode) {
+        toast("Communities need a connection");
+        return;
+      }
+      // Opens over the current screen, so back returns to it (a post, a
+      // profile, or the feed it was opened from). Nothing to do when that
+      // community is already the page on top.
+      const live = stackRef.current.filter((entry) => entry.phase !== "exiting");
+      const top = live[live.length - 1];
+      const shown = top
+        ? top.route.kind === "community"
+          ? top.route.sub
+          : null
+        : base;
+      if (shown?.toLowerCase() === name.toLowerCase()) {
+        setExpanded(false);
+        return;
+      }
+      if (name.toLowerCase() !== init.subreddit.toLowerCase())
+        recentCommunities.add(name);
+      push({ kind: "community", sub: name });
+    },
+    [base, init.subreddit, push],
+  );
+
+  const switchCommunity = useCallback(
+    (name: string) => {
+      const live = stackRef.current.filter((entry) => entry.phase !== "exiting");
+      const top = live[live.length - 1];
+      if (
+        (top && top.route.kind !== "community") ||
+        isLemmyName(name) ||
+        offlineMode
+      ) {
+        openCommunity(name);
+        return;
+      }
+      // The feed on top shows the other community in place, as Relay's
+      // title sheet does; back still leads where it did before.
       setExpanded(false);
       if (name.toLowerCase() !== init.subreddit.toLowerCase())
         recentCommunities.add(name);
-      setStack((entries) => {
-        const live = entries.filter((entry) => entry.phase !== "exiting");
-        const top = live[live.length - 1];
-        return top ? [{ ...top, phase: "exiting" }] : [];
-      });
+      if (!top) {
+        setBase(name);
+        return;
+      }
+      setStack((entries) =>
+        entries.map((entry) =>
+          entry.key === top.key ? { ...entry, route: { kind: "community", sub: name } } : entry,
+        ),
+      );
     },
-    [init.subreddit],
+    [init.subreddit, openCommunity],
   );
 
   const openPost = useCallback(
@@ -604,12 +681,16 @@ const Reader = ({ init }: { init: InitResponse }) => {
     setSheet({ key: Date.now() + Math.random(), render });
   }, []);
 
+  // The community on show: the top-most community screen's, else the feed's.
+  const current = topCommunity(stack) ?? base;
+
   const nav = useMemo<Nav>(
     () => ({
       session,
       current,
       openPost,
       openCommunity,
+      switchCommunity,
       openSearch: () => push({ kind: "search", sub: current }),
       back,
       openLink,
@@ -642,6 +723,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
       current,
       openPost,
       openCommunity,
+      switchCommunity,
       push,
       back,
       openLink,
@@ -690,7 +772,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
             <OfflineScreen base />
           ) : (
             <FeedScreen
-              sub={current}
+              sub={base}
               sort={sort}
               timeframe={timeframe}
               onSort={(nextSort, nextTime) => {
@@ -738,6 +820,8 @@ const Reader = ({ init }: { init: InitResponse }) => {
                   seed={entry.route.seed}
                   focus={entry.route.focus}
                 />
+              ) : entry.route.kind === "community" ? (
+                <CommunityScreen sub={entry.route.sub} />
               ) : entry.route.kind === "search" ? (
                 <SearchScreen sub={entry.route.sub} />
               ) : entry.route.kind === "profile" ? (

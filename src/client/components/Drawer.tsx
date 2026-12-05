@@ -992,7 +992,7 @@ export const SubredditSheet = ({ onClosed }: { onClosed: () => void }) => {
           bodyClassName="subs-sheet-body"
           onGo={(name) => {
             close();
-            nav.openCommunity(name);
+            nav.switchCommunity(name);
           }}
         />
       )}

@@ -195,6 +195,8 @@ type FeedScreenProps = {
   sort: FeedSort;
   timeframe: Timeframe;
   onSort: (sort: FeedSort, timeframe: Timeframe) => void;
+  /** Opened over another screen: a back arrow in place of the menu. */
+  stacked?: boolean;
 };
 
 export const FeedScreen = ({
@@ -202,6 +204,7 @@ export const FeedScreen = ({
   sort,
   timeframe,
   onSort,
+  stacked = false,
 }: FeedScreenProps) => {
   const nav = useNav();
   const { prefs, update } = usePrefs();
@@ -424,10 +427,22 @@ export const FeedScreen = ({
     () => visible.map((post) => post.id).join(" "),
     [visible],
   );
+  const feedOwner = useRef({});
   useEffect(
-    () => setOfflineFeed({ sub, sort, timeframe, posts: visible, after: state.after }),
+    () =>
+      setOfflineFeed(feedOwner.current, {
+        sub,
+        sort,
+        timeframe,
+        posts: visible,
+        after: state.after,
+      }),
     [sub, sort, timeframe, visible, state.after],
   );
+  useEffect(() => {
+    const owner = feedOwner.current;
+    return () => setOfflineFeed(owner, null);
+  }, []);
   // Hiding a post: fade the card out, then let the rest of the list close
   // the gap, as a RecyclerView removal does.
   const feedRef = useRef<HTMLDivElement>(null);
@@ -570,10 +585,10 @@ export const FeedScreen = ({
           type="button"
           className="icon-btn"
           data-ripple
-          aria-label="Open menu"
-          onClick={nav.openDrawer}
+          aria-label={stacked ? "Back" : "Open menu"}
+          onClick={stacked ? nav.back : nav.openDrawer}
         >
-          <Icon name="menu" />
+          <Icon name={stacked ? "back" : "menu"} />
         </button>
         <button
           type="button"

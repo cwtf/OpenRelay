@@ -43,7 +43,10 @@ export type Nav = {
   current: string;
   /** `focus` (a `t1_` id) opens that comment's context and scrolls to it. */
   openPost: (post: PostSummary | string, focus?: string) => void;
+  /** Opens a community over the current screen; back returns to it. */
   openCommunity: (name: string) => void;
+  /** Shows another community in the feed on top, in place (the title sheet). */
+  switchCommunity: (name: string) => void;
   openSearch: () => void;
   /** Account screens, after Relay's drawer destinations. */
   openProfile: (user: string) => void;

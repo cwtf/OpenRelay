@@ -162,11 +162,18 @@ export type OfflineFeed = FeedPage & {
   sort: FeedSort;
   timeframe: Timeframe;
 };
-let feed: OfflineFeed | null = null;
-export const setOfflineFeed = (shown: OfflineFeed): void => {
-  feed = shown;
+/**
+ * Each mounted feed screen's page, in the order they were opened: the base
+ * feed first, then communities opened over it. The last one is on show.
+ */
+const feeds = new Map<object, OfflineFeed>();
+/** `null` when that feed screen closes. */
+export const setOfflineFeed = (owner: object, shown: OfflineFeed | null): void => {
+  if (shown) feeds.set(owner, shown);
+  else feeds.delete(owner);
 };
-export const offlineFeed = (): OfflineFeed | null => feed;
+export const offlineFeed = (): OfflineFeed | null =>
+  [...feeds.values()].pop() ?? null;
 
 /** The save running now, if any. */
 let progress: SaveProgress | null = null;
