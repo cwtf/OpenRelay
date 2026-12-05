@@ -244,7 +244,10 @@ const AccountSwitcher = ({ onDone }: { onDone: () => void }) => {
       ) : null}
       {others.map((source) => {
         const host = hostOf(source);
-        const theirs = canSwitch ? accountsFor(host).list : [];
+        // Reddit and Hybrid share the Reddit tab's accounts, listed once:
+        // this site's at the top.
+        const sameTab = source.kind !== "lemmy" && current !== null && current.kind !== "lemmy";
+        const theirs = canSwitch && !sameTab ? accountsFor(host).list : [];
         return (
           <div key={source.id}>
             <div className="drawer-sep" />

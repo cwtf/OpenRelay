@@ -3,7 +3,7 @@
  * Local feeds mixed in, in the Reddit tab. These are its pure parts: the
  * merge, the paging cursor and the names; `client/lib/hybrid.ts` fetches.
  */
-import type { FeedSort, PostSummary } from "../shared/api.ts";
+import type { CommentNode, FeedSort, ListingItem, PostSummary } from "../shared/api.ts";
 
 /**
  * Where each source's next page starts: Reddit's `after`, then each
@@ -89,3 +89,42 @@ export const hybridPost = <T extends PostSummary>(post: T, host: string): T => (
   subreddit: qualifiedName(post.subreddit, host),
   author: qualifiedName(post.author, host),
 });
+
+/** A comment tree from `host`, with every author's instance. */
+export const hybridComments = (nodes: readonly CommentNode[], host: string): CommentNode[] =>
+  nodes.map((node) => ({
+    ...node,
+    author: qualifiedName(node.author, host),
+    replies: hybridComments(node.replies, host),
+  }));
+
+/** A profile listing from `host`, with its communities' and authors' instances. */
+export const hybridListing = (items: readonly ListingItem[], host: string): ListingItem[] =>
+  items.map((item) =>
+    item.type === "post"
+      ? { type: "post", post: hybridPost(item.post, host) }
+      : {
+          type: "comment",
+          comment: {
+            ...item.comment,
+            author: qualifiedName(item.comment.author, host),
+            subreddit: qualifiedName(item.comment.subreddit, host),
+          },
+        },
+  );
+
+/**
+ * Which listed instance reads a hybrid `name@host`, and the name to ask it
+ * for: its own host by the bare name, else the first listed one by the full
+ * name (Lemmy resolves federated names it knows). `null` with none listed.
+ */
+export function actorInstance(
+  name: string,
+  listed: readonly string[],
+): { host: string; name: string } | null {
+  const at = name.indexOf("@");
+  if (at < 1) return null;
+  const host = name.slice(at + 1).toLowerCase();
+  if (listed.includes(host)) return { host, name: name.slice(0, at) };
+  return listed[0] ? { host: listed[0], name } : null;
+}

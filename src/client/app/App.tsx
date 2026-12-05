@@ -25,8 +25,13 @@ import { fetchInit, entryRoute, site } from "../lib/api";
 import { useSwipeBack } from "../lib/gestures";
 import { resolveLink } from "../lib/links";
 import { openUrl, toast } from "../lib/platform";
-import { isLemmyItem, isLemmyName, lemmyActorUrl, lemmyItemUrl } from "../lib/hybrid";
-import { openOnInstance } from "../lib/sources";
+import {
+  isLemmyItem,
+  isLemmyName,
+  lemmyActorUrl,
+  lemmyItemUrl,
+  resolveInstanceLink,
+} from "../lib/hybrid";
 import { paneLayout, setSelectedPost, useWindowSize } from "../lib/panes";
 import { installRipple } from "../lib/ripple";
 import { recentCommunities } from "../lib/site";
@@ -66,14 +71,13 @@ import {
 import { PrefsProvider, usePrefs } from "./prefs";
 
 /**
- * The hybrid feed's Lemmy posts, communities and users open on their
- * instance. `true` when the item was one (and has gone, or can't).
+ * The hybrid feed's Lemmy posts, communities and users open over it like
+ * Reddit's, read from their instance, as long as one is listed to read them
+ * from. `true` when the item can't open (and says so).
  */
-const leftForInstance = (lemmy: boolean, url: () => string | null): boolean => {
-  if (!lemmy) return false;
-  const page = url();
-  if (page) openOnInstance(page);
-  else toast("Add its Lemmy instance to open it");
+const unlisted = (lemmy: boolean, url: () => string | null): boolean => {
+  if (!lemmy || url()) return false;
+  toast("Add its Lemmy instance to open it");
   return true;
 };
 
@@ -545,7 +549,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
 
   const openCommunity = useCallback(
     (name: string) => {
-      if (leftForInstance(isLemmyName(name), () => lemmyActorUrl("c", name)))
+      if (unlisted(isLemmyName(name), () => lemmyActorUrl("c", name)))
         return;
       if (offlineMode) {
         toast("Communities need a connection");
@@ -565,7 +569,8 @@ const Reader = ({ init }: { init: InitResponse }) => {
         setExpanded(false);
         return;
       }
-      if (name.toLowerCase() !== init.subreddit.toLowerCase())
+      // Reddit's recent communities are Reddit's own.
+      if (!isLemmyName(name) && name.toLowerCase() !== init.subreddit.toLowerCase())
         recentCommunities.add(name);
       push({ kind: "community", sub: name });
     },
@@ -605,7 +610,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
   const openPost = useCallback(
     (post: PostSummary | string, focus?: string) => {
       const id = typeof post === "string" ? post : post.id;
-      if (leftForInstance(isLemmyItem(id), () => lemmyItemUrl(id))) return;
+      if (unlisted(isLemmyItem(id), () => lemmyItemUrl(id))) return;
       const route: Route =
         typeof post === "string"
           ? {
@@ -672,7 +677,9 @@ const Reader = ({ init }: { init: InitResponse }) => {
 
   const openLink = useCallback(
     (href: string) => {
-      const target = site.resolveLink ? site.resolveLink(href) : resolveLink(href);
+      const target =
+        resolveInstanceLink(href) ??
+        (site.resolveLink ? site.resolveLink(href) : resolveLink(href));
       if (!target) return;
       if (target.kind === "post") openPost(target.id);
       else if (target.kind === "sub") openCommunity(target.name);
@@ -699,7 +706,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
       back,
       openLink,
       openProfile: (user) => {
-        if (!leftForInstance(isLemmyName(user), () => lemmyActorUrl("u", user)))
+        if (!unlisted(isLemmyName(user), () => lemmyActorUrl("u", user)))
           push({ kind: "profile", user });
       },
       openProfileSearch: (user) => push({ kind: "profile-search", user }),

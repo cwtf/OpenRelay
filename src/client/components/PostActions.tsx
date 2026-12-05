@@ -1,6 +1,7 @@
 import type { PostSummary } from "../../shared/api";
 import { site } from "../lib/api";
-import { isLemmyItem } from "../lib/hybrid";
+import { isLemmyItem, lemmyItemUrl } from "../lib/hybrid";
+import { openOnInstance } from "../lib/sources";
 import type { Nav } from "../app/nav";
 import {
   openUrl,
@@ -84,6 +85,14 @@ export const openPostActions = (
               label={`View on ${lemmy ? "Lemmy" : site.name}`}
               onClick={run(() => openUrl(redditUrl(post.permalink)))}
             />
+            {lemmy && lemmyItemUrl(post.id) ? (
+              <SheetItem
+                icon="comment"
+                label="Vote and reply on Lemmy"
+                hint="Opens it in OpenRelay on its instance"
+                onClick={run(() => openOnInstance(lemmyItemUrl(post.id)!))}
+              />
+            ) : null}
             {offlineAvailable() && !offlineMode && !lemmy ? (
               <SheetItem
                 icon="download"

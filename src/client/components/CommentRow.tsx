@@ -1,3 +1,4 @@
+import { isLemmyItem, isLemmyName } from '../lib/hybrid';
 import { memo, type CSSProperties } from 'react';
 import type { CommentNode } from '../../shared/api';
 import { age, compact, fullDate } from '../lib/format';
@@ -73,30 +74,32 @@ export const CommentRow = memo(
     const vote = useVoteToggle(node.id, node.vote, node.score);
     const own = account?.name.toLowerCase() === node.author.toLowerCase();
     const live = !readOnly;
+    // A hybrid feed's Lemmy comment is read signed out: no votes or replies here.
+    const writable = live && !isLemmyItem(node.id);
     const scoreShownAt =
       node.scoreHidden && scoreHideMinutes
         ? node.createdAt + scoreHideMinutes * 60000
         : undefined;
     // Relay's comment swipe actions: Up, Down, User, Edit, Reply, Parent, Mod, More.
     const actions: SwipeAction[] = [
-      ...(live
+      ...(writable
         ? [
             { icon: 'up', label: 'Up', title: 'Upvote', tone: 'up', active: vote.current === 1, disabled: vote.pending, onClick: () => vote.cast(1) } satisfies SwipeAction,
             { icon: 'down', label: 'Down', title: 'Downvote', tone: 'down', active: vote.current === -1, disabled: vote.pending, onClick: () => vote.cast(-1) } satisfies SwipeAction,
           ]
         : []),
-      ...(/^[\w-]{3,20}$/.test(node.author)
+      ...(/^[\w-]{3,20}$/.test(node.author) || isLemmyName(node.author)
         ? [{ icon: 'user', label: 'User', title: `Go to ${site.userLabel(node.author)}`, onClick: () => nav.openProfile(node.author) } satisfies SwipeAction]
         : []),
-      ...(live && own && swipe ? [{ icon: 'edit', label: 'Edit', title: 'Edit comment', onClick: () => swipe.edit(node) } satisfies SwipeAction] : []),
-      ...(live && swipe?.reply ? [{ icon: 'reply', label: 'Reply', onClick: () => swipe.reply!(node) } satisfies SwipeAction] : []),
+      ...(writable && own && swipe ? [{ icon: 'edit', label: 'Edit', title: 'Edit comment', onClick: () => swipe.edit(node) } satisfies SwipeAction] : []),
+      ...(writable && swipe?.reply ? [{ icon: 'reply', label: 'Reply', onClick: () => swipe.reply!(node) } satisfies SwipeAction] : []),
       ...(swipe && node.parentId.startsWith('t1_')
         ? [{ icon: 'comment', label: 'Parent', title: 'Go to parent comment', onClick: () => swipe.parent(node) } satisfies SwipeAction]
         : []),
-      ...(live && account?.isMod && site.features.moderation && swipe ? [{ icon: 'modShield', label: 'Mod', title: 'Moderate', onClick: () => swipe.moderate(node) } satisfies SwipeAction] : []),
+      ...(writable && account?.isMod && site.features.moderation && swipe ? [{ icon: 'modShield', label: 'Mod', title: 'Moderate', onClick: () => swipe.moderate(node) } satisfies SwipeAction] : []),
       { icon: 'more', label: 'More', title: 'More actions', onClick: () => onActions(node) },
     ];
-    const press = usePressVote(() => onActions(node), live && !vote.fallback ? vote : null);
+    const press = usePressVote(() => onActions(node), writable && !vote.fallback ? vote : null);
     // Like Relay, collapsing hides only the replies; the comment stays whole.
     const collapsible = node.replies.length > 0 || node.moreReplies;
     const d = visualDepth(depth);

@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { PostSummary } from "../shared/api.ts";
+import type { CommentNode, ListingComment, PostSummary } from "../shared/api.ts";
 import {
+  actorInstance,
   decodeCursor,
   encodeCursor,
+  hybridComments,
+  hybridListing,
   hybridPost,
   mergeFeeds,
   qualifiedName,
@@ -63,4 +66,45 @@ test("writes a Lemmy post's local names with their instance", () => {
   const shown = hybridPost(post("t3_1_x", 0, { subreddit: "memes", author: "bob@sh.itjust.works" }), "lemmy.world");
   assert.equal(shown.subreddit, "memes@lemmy.world");
   assert.equal(shown.author, "bob@sh.itjust.works");
+});
+
+test("writes every author in a Lemmy comment tree with their instance", () => {
+  const node = (id: string, author: string, replies: CommentNode[] = []) =>
+    ({ id, author, replies }) as unknown as CommentNode;
+  const tree = hybridComments(
+    [node("t1_1_x", "alice", [node("t1_2_x", "bob@lemmy.ml", [node("t1_3_x", "carol")])])],
+    "lemmy.world",
+  );
+  assert.equal(tree[0]!.author, "alice@lemmy.world");
+  assert.equal(tree[0]!.replies[0]!.author, "bob@lemmy.ml");
+  assert.equal(tree[0]!.replies[0]!.replies[0]!.author, "carol@lemmy.world");
+});
+
+test("writes a Lemmy profile listing's names with their instance", () => {
+  const comment = { id: "t1_1_x", author: "alice", subreddit: "memes" } as ListingComment;
+  const [first, second] = hybridListing(
+    [
+      { type: "post", post: post("t3_1_x", 0, { subreddit: "linux@lemmy.ml", author: "alice" }) },
+      { type: "comment", comment },
+    ],
+    "lemmy.world",
+  );
+  assert.ok(first!.type === "post" && second!.type === "comment");
+  assert.equal(first.post.subreddit, "linux@lemmy.ml");
+  assert.equal(first.post.author, "alice@lemmy.world");
+  assert.equal(second.comment.author, "alice@lemmy.world");
+  assert.equal(second.comment.subreddit, "memes@lemmy.world");
+});
+
+test("reads a hybrid community or user from its own instance when listed", () => {
+  const listed = ["lemmy.world", "lemmy.ml"];
+  assert.deepEqual(actorInstance("linux@Lemmy.ML", listed), { host: "lemmy.ml", name: "linux" });
+  // Seen from the first listed instance, which knows federated names.
+  assert.deepEqual(actorInstance("bob@sh.itjust.works", listed), {
+    host: "lemmy.world",
+    name: "bob@sh.itjust.works",
+  });
+  assert.equal(actorInstance("bob@sh.itjust.works", []), null);
+  assert.equal(actorInstance("AskReddit", listed), null);
+  assert.equal(actorInstance("@lemmy.world", listed), null);
 });

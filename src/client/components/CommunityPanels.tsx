@@ -10,6 +10,7 @@ import { fetchModerators, fetchWiki, runAction, site } from "../lib/api";
 import { compact } from "../lib/format";
 import { copyText, toast } from "../lib/platform";
 import { refreshSubscriptions } from "../lib/subscriptions";
+import { isLemmyName } from "../lib/hybrid";
 import { isMuted, muteCommunity, unmuteCommunity } from "../lib/muted";
 import { RulesSheet } from "../screens/AccountScreens";
 import { Avatar, updateAbout, useAbout } from "../screens/FeedScreen";
@@ -42,7 +43,12 @@ export const useSubscribe = (sub: string) => {
   }, [busy, subscribed, sub]);
   return {
     // Unknown until the site reports it for a signed-in viewer.
-    available: site.features.writes && Boolean(account) && about?.subscribed !== undefined,
+    // A hybrid feed's Lemmy community is read signed out from its instance.
+    available:
+      site.features.writes &&
+      Boolean(account) &&
+      about?.subscribed !== undefined &&
+      !isLemmyName(sub),
     subscribed,
     busy,
     toggle,
@@ -90,7 +96,7 @@ export const CommunityMenu = ({ sub, onClosed }: { sub: string; onClosed: () => 
               label="View Sidebar"
               onClick={run(() => open((done) => <SidebarPanel sub={sub} onClosed={done} />))}
             />
-            {site.features.wiki ? (
+            {site.features.wiki && !isLemmyName(sub) ? (
               <>
                 <SheetItem
                   icon="globe"
@@ -109,7 +115,7 @@ export const CommunityMenu = ({ sub, onClosed }: { sub: string; onClosed: () => 
               label="View Mods"
               onClick={run(() => open((done) => <ModeratorsSheet sub={sub} onClosed={done} />))}
             />
-            {account && site.features.writes ? (
+            {account && site.features.writes && !isLemmyName(sub) ? (
               <>
                 {site.features.modmail ? (
                   <SheetItem

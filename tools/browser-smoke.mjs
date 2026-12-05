@@ -850,7 +850,7 @@ try {
   assert.deepEqual(
     await app.locator("#drawer-accounts .drawer-item .label").allTextContents(),
     // A single account has nothing saved to sign out of yet.
-    ["u/fixture_user", "Add Reddit account", "lemmy.world", "Add Lemmy instance", "Manage accounts"],
+    ["u/fixture_user", "Add Reddit account", "Hybrid", "lemmy.world", "Add Lemmy instance", "Manage accounts"],
   );
   await app.locator(".drawer-account-name").click();
   await page.waitForTimeout(400); // Let the drawer finish sliding in.

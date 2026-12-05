@@ -10,7 +10,14 @@ import { bridge, offlineMode, pageUrl } from "../../extension/bridge";
 import { readerProvider } from "../../providers/reader";
 import { lemmyReader } from "../../providers/lemmy/reader";
 import type { ReaderProvider } from "../../providers/types";
-import { fetchHybridFeed, isHybridFeed, isLemmyId, isLemmyItem, isLemmyName } from "./hybrid";
+import {
+  fetchHybridFeed,
+  hybridReads,
+  isHybridFeed,
+  isLemmyId,
+  isLemmyItem,
+  isLemmyName,
+} from "./hybrid";
 import { readOfflineCopy, withOfflineMedia } from "./offlineStore";
 import { fullDate } from "./format";
 
@@ -47,23 +54,14 @@ export const site = {
 };
 export const {
   fetchInit,
-  fetchSearch,
-  fetchContext,
-  fetchReplies,
-  fetchAbout,
   fetchSubscriptions,
   fetchAccount,
-  fetchUserAbout,
-  fetchUserListing,
-  searchUser,
   fetchItemsById,
   fetchInbox,
   fetchModListing,
   searchCommunities,
   fetchModerated,
   fetchFriends,
-  fetchRules,
-  fetchModerators,
   fetchWiki,
   uploadImage,
 } = provider;
@@ -72,7 +70,28 @@ export const {
 export const fetchFeed: ReaderProvider["fetchFeed"] = (sub, sort, t, after) =>
   isHybridFeed(sub)
     ? fetchHybridFeed((next) => provider.fetchFeed(sub, sort, t, next), sort, t, after)
-    : provider.fetchFeed(sub, sort, t, after);
+    : (isLemmyName(sub) ? hybridReads : provider).fetchFeed(sub, sort, t, after);
+
+// The hybrid feed's Lemmy posts, communities and profiles open over it in the
+// Reddit tab, read from their instance (`hybridReads`); the rest is the page's.
+export const fetchSearch: ReaderProvider["fetchSearch"] = (sub, ...rest) =>
+  (isLemmyName(sub) ? hybridReads : provider).fetchSearch(sub, ...rest);
+export const fetchContext: ReaderProvider["fetchContext"] = (id, ...rest) =>
+  (isLemmyItem(id) ? hybridReads : provider).fetchContext(id, ...rest);
+export const fetchReplies: ReaderProvider["fetchReplies"] = (post, ...rest) =>
+  (isLemmyItem(post) ? hybridReads : provider).fetchReplies(post, ...rest);
+export const fetchAbout: ReaderProvider["fetchAbout"] = (sub) =>
+  (isLemmyName(sub) ? hybridReads : provider).fetchAbout(sub);
+export const fetchRules: ReaderProvider["fetchRules"] = (sub) =>
+  (isLemmyName(sub) ? hybridReads : provider).fetchRules(sub);
+export const fetchModerators: ReaderProvider["fetchModerators"] = (sub) =>
+  (isLemmyName(sub) ? hybridReads : provider).fetchModerators(sub);
+export const fetchUserAbout: ReaderProvider["fetchUserAbout"] = (name) =>
+  (isLemmyName(name) ? hybridReads : provider).fetchUserAbout(name);
+export const fetchUserListing: ReaderProvider["fetchUserListing"] = (name, ...rest) =>
+  (isLemmyName(name) ? hybridReads : provider).fetchUserListing(name, ...rest);
+export const searchUser: ReaderProvider["searchUser"] = (name, ...rest) =>
+  (isLemmyName(name) ? hybridReads : provider).searchUser(name, ...rest);
 
 /** Why the hybrid feed's Lemmy posts can't be voted on or saved here. */
 export const LEMMY_ONLY = "Open this post on its Lemmy instance to do that.";
@@ -108,7 +127,8 @@ export function fetchPost(
       if (!page) throw new ApiFailure("This post wasn't saved for offline reading.");
       return page;
     });
-  return provider.fetchPost(id, sort, limit, fresh).catch(async (error: unknown) => {
+  const from = isLemmyItem(id) ? hybridReads : provider;
+  return from.fetchPost(id, sort, limit, fresh).catch(async (error: unknown) => {
     const page = await offlineCopy(id);
     if (page) return page;
     throw error;
@@ -119,7 +139,8 @@ export const fetchPostToSave = (
   id: string,
   sort: CommentSort,
   limit: number,
-): Promise<PostResponse> => provider.fetchPost(id, sort, limit, true);
+): Promise<PostResponse> =>
+  (isLemmyItem(id) ? hybridReads : provider).fetchPost(id, sort, limit, true);
 
 /** Loads a source's front page (`sourceUrl` checks it) in the Reddit tab. */
 export const openSource = (url: string): Promise<void> =>

@@ -76,14 +76,15 @@ The code runs in three contexts. `tools/build.mjs` builds them separately: the r
 
 ### Hybrid feed
 
-Turned off for now: `HYBRID_ENABLED` in `client/lib/sources.ts` is `false`, so the drawer doesn't offer it and `hybridMode()` is always false, even with `hybrid-feed` stored. The code below stays for when it returns.
+`HYBRID_ENABLED` in `client/lib/sources.ts` turns it on or off; off, the drawer doesn't offer it and `hybridMode()` is always false, even with `hybrid-feed` stored.
 
 The drawer's **Hybrid** source (shown once an instance is listed) is the Reddit tab with the `hybrid-feed` storage key set (`hybridMode()` in `client/lib/sources.ts`). Its Home feed is Reddit's plus each listed instance's Local feed:
 
 - `api.ts`'s `fetchFeed` hands Home to `fetchHybridFeed` (`client/lib/hybrid.ts`). Reddit goes through the bridge as usual. Each instance is read straight from the reader with `fetch` (`credentials: "omit"`, `allowedApiPath` only) through `lemmyFeed()` in `lemmy/reader.ts`. This is the one place the reader talks to a site itself; Lemmy's API sends CORS headers for any origin, so the wrapper apps need nothing extra.
+- Hybrid posts, communities and profiles open over the feed like Reddit's, without leaving the tab: `api.ts` sends the reads for a Lemmy item or name (`fetchPost`, `fetchContext`, `fetchReplies`, `fetchFeed`/`fetchSearch`/`fetchAbout`/`fetchModerators` of a `name@host` community, `fetchUserAbout`/`fetchUserListing`/`searchUser`) to `hybridReads`, which reads the instance the same signed-out way through `lemmyReads(origin, get)` (`lemmy/reader.ts`: the Lemmy reader's reads for any instance; the Lemmy tab's own use the bridge). `itemHost()` finds the instance from an ID's tag; `actorInstance` (`providers/hybrid.ts`) reads `name@host` from that host by its bare name if listed, else from the first listed one by the full name. Answers are rewritten with `hybridPost`/`hybridComments`/`hybridListing`, so every name keeps its `@host`. `resolveInstanceLink` opens links to a listed instance's posts and communities the same way.
 - The pure parts are in `providers/hybrid.ts`: `mergeFeeds` (New by time, other sorts spread by each source's own rank, since scores aren't comparable), the `hybrid:` JSON cursor holding each source's own `after`, and `hybridPost`, which writes local names as `name@host`.
 - In the Reddit tab, `isLemmyItem(id)` (a `t3_<n>_<tag>` ID) and `isLemmyName(name)` (contains `@`) mark hybrid items. Reddit must never get them: `runAction` and `castVote` refuse them, vote-status skips them, cards drop their vote/save buttons, and `site.communityLabel`/`userLabel` use Lemmy's labels for them.
-- `openPost`, `openCommunity` and `openProfile` in `App.tsx` send a hybrid item to its instance's page (`lemmyItemUrl`, `lemmyActorUrl`, then `openOnInstance`), which is why `sourceUrl()` also allows an instance's `/post/<n>`, `/comment/<n>`, `/c/<name>` and `/u/<name>`.
+- Read there, they're signed out: the post's Reply button, comment vote/reply/edit swipes (`writable` in `CommentRow.tsx`), community subscribe/post/wiki and profile friend/message are hidden for them. Writing happens on the instance's own tab: the post sheet's **Vote and reply on Lemmy** loads its page there (`lemmyItemUrl`, then `openOnInstance`), which is why `sourceUrl()` also allows an instance's `/post/<n>`, `/comment/<n>`, `/c/<name>` and `/u/<name>`. `App.tsx` only refuses (`unlisted`) an item whose instance is no longer listed.
 
 ### Host adapter
 

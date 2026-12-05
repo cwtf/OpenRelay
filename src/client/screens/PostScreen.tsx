@@ -36,6 +36,7 @@ import { VoteLinks } from "../components/VoteLinks";
 import { useAbout } from "./FeedScreen";
 import { currentAccount, useAccount } from "../lib/account";
 import { fetchContext, fetchPost, fetchReplies, entryRoute, site } from "../lib/api";
+import { isLemmyItem } from "../lib/hybrid";
 import {
   ARCHIVE_NAME,
   ARCHIVE_SORTS,
@@ -1316,7 +1317,7 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
                 </span>
                 <span className="action-label">Comments</span>
               </span>
-              {!post.locked && !post.archived && !archiveOnly ? (
+              {!post.locked && !post.archived && !archiveOnly && !isLemmyItem(post.id) ? (
                 <button
                   type="button"
                   className="post-action"

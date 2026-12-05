@@ -1,6 +1,7 @@
 // Lemmy in the real extension: add an instance from the drawer's source
 // switcher, read its feed, a post and its comment tree through Lemmy's API,
-// switch back to Reddit (with no Hybrid source offered), and remove it
+// switch back to Reddit, mix it into Reddit's front page as the hybrid feed
+// (whose Lemmy posts open over it, without leaving Reddit), and remove it
 // again. Fixture pages and API answers only (shaped like lemmy.world's,
 // Lemmy 0.19); no real site is contacted.
 import assert from "node:assert/strict";
@@ -119,7 +120,7 @@ const site = {
 };
 const lemmyReads = [];
 const lemmyWrites = [];
-// Reads the reader makes itself (only the hybrid feed would, and it's off).
+// The hybrid feed's reads, which the reader makes itself, signed out.
 const readerReads = [];
 await context.route(/^https:\/\/lemmy\.world\//, async (route) => {
   const url = new URL(route.request().url());
@@ -271,7 +272,7 @@ try {
   await app.locator(".has-sheet").waitFor({ state: "detached" });
   assert.deepEqual(
     await app.locator(".source-row .label").evaluateAll((els) => els.map((el) => el.textContent)),
-    ["lemmy.world"],
+    ["Hybrid", "lemmy.world"],
   );
   await page.screenshot({ path: resolve(out, "lemmy-switcher.png") });
 
@@ -390,11 +391,78 @@ try {
   await page.waitForURL("https://www.reddit.com/");
   app = await reader();
 
-  // Hybrid is off for now: Reddit's front page stays Reddit's alone, and
-  // the reader reads nothing from the instance itself.
+  // Reddit's front page is Reddit's alone until Hybrid is picked.
   await app.getByText("A Reddit post").first().waitFor();
   assert.equal(await app.getByText("Which distro for an old laptop?").count(), 0);
   assert.deepEqual(readerReads, []);
+
+  // Hybrid opens Reddit's front page again, marked as the hybrid feed.
+  const switchTo = async (label) => {
+    await app.getByRole("button", { name: "Open menu" }).first().click();
+    await app.locator(".drawer-account-name").click();
+    await Promise.all([
+      page.waitForEvent("load"),
+      app.locator(".source-row .drawer-item", { hasText: label }).click(),
+    ]);
+    assert.equal(page.url(), "https://www.reddit.com/");
+    app = await reader();
+    await app.getByRole("button", { name: "Open menu" }).first().click();
+    await app.locator(".drawer-account-name").click();
+    await app.locator("#drawer-accounts .drawer-label", { hasText: label }).waitFor();
+    await app.locator("body").press("Escape");
+    await app.locator(".has-drawer").waitFor({ state: "detached" });
+  };
+  await switchTo("Hybrid");
+
+  // The hybrid feed: Reddit's front page with lemmy.world's Local feed,
+  // read by the reader signed out, under Lemmy's names.
+  await app.getByText("Which distro for an old laptop?").first().waitFor();
+  assert.ok(await app.getByText("A Reddit post").count());
+  assert.ok(await app.getByText("c/linux@lemmy.ml").count());
+  assert.ok(await app.getByText("@poster@lemmy.ml").count());
+  assert.ok(readerReads.length);
+  // Reddit's votes stay; Lemmy's posts are voted on on their instance.
+  assert.ok(await app.locator('[data-thing-id="t3_abc123"] .vote-btn').count());
+  assert.equal(await app.locator('[data-thing-id^="t3_101_"] .vote-btn').count(), 0);
+  await page.screenshot({ path: resolve(out, "lemmy-hybrid.png") });
+
+  // A Lemmy post opens over the feed, read signed out from its instance: the
+  // tab stays on Reddit and the feed isn't loaded again.
+  const feedReads = () => readerReads.filter((r) => r.path.startsWith("/api/v3/post/list?")).length;
+  const feedReadsBefore = feedReads();
+  const writesBefore = lemmyWrites.length;
+  await app.getByRole("button", { name: "Which distro for an old laptop?", exact: true }).first().click();
+  await app.getByText("Nested reply").waitFor();
+  assert.equal(page.url(), "https://www.reddit.com/");
+  assert.ok(readerReads.some((r) => r.path.startsWith("/api/v3/post?id=101")));
+  assert.ok(readerReads.some((r) => r.path.startsWith("/api/v3/comment/list?post_id=101")));
+  // Comment authors keep their instance, so they aren't taken for Reddit's.
+  assert.ok(await app.getByText("user201@lemmy.world").count());
+  // Signed out here: no replying, and no writes to either site.
+  assert.equal(await app.getByRole("button", { name: "Reply to post" }).count(), 0);
+  await app.getByRole("button", { name: "Load more replies" }).click();
+  await app.getByText("The hidden reply").waitFor();
+  assert.equal(lemmyWrites.length, writesBefore);
+  for (const read of readerReads) {
+    assert.match(read.path, /^\/api\/v3\/(post\/list|post|comment\/list)\?/);
+    assert.equal(read.cookie, null);
+    assert.equal(read.auth, null);
+  }
+  await page.screenshot({ path: resolve(out, "lemmy-hybrid-post.png") });
+  // Back returns to the same feed, without reading it again.
+  await app.getByRole("button", { name: "Close post" }).click();
+  await app.getByText("Nested reply").waitFor({ state: "detached" });
+  await app.getByText("Which distro for an old laptop?").first().waitFor();
+  assert.equal(page.url(), "https://www.reddit.com/");
+  assert.equal(feedReads(), feedReadsBefore);
+  // Reddit's front page stays the hybrid feed until another source is picked.
+  await page.goto("https://www.reddit.com/");
+  app = await reader();
+  await app.getByText("Which distro for an old laptop?").first().waitFor();
+
+  await switchTo("Reddit");
+  await app.getByText("A Reddit post").first().waitFor();
+  assert.equal(await app.getByText("Which distro for an old laptop?").count(), 0);
 
   // A site that wasn't added gets nothing, even with the reader in a frame.
   await page.goto("https://evil.example/");
@@ -437,7 +505,7 @@ try {
   assert.deepEqual(lemmyWrites, []);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: lemmy.world listed by default and opened from the switcher (access, content script registered), add sheet checks, feed, YouTube embeds open the original page and direct MP4 embeds play in the reader, community labels, post with comment tree and more replies via Lemmy's API, spoilers and !community links, drawer limited to what Lemmy supports, vote and reply sent to Lemmy's API with the sign-in token, inbox read without marking and a message marked read when opened, back to Reddit with Hybrid off (not offered, no Lemmy posts or reader reads on Reddit's front page), reader refused on a site not added, removal unregisters and stays removed; no other writes, no page errors.",
+    "PASS: lemmy.world listed by default and opened from the switcher (access, content script registered), add sheet checks, feed, YouTube embeds open the original page and direct MP4 embeds play in the reader, community labels, post with comment tree and more replies via Lemmy's API, spoilers and !community links, drawer limited to what Lemmy supports, vote and reply sent to Lemmy's API with the sign-in token, inbox read without marking and a message marked read when opened, back to Reddit (no Lemmy posts or reader reads until Hybrid is picked), hybrid feed (Reddit's front page with lemmy.world's Local feed read signed out, Lemmy names, no Lemmy votes, a Lemmy post opened over the feed without leaving Reddit or reloading the feed, no replying there) and back to Reddit, reader refused on a site not added, removal unregisters and stays removed; no other writes, no page errors.",
   );
 } finally {
   await context.close();

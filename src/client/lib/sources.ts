@@ -26,11 +26,12 @@ const KEY = "lemmy-instances";
 const HYBRID_KEY = "hybrid-feed";
 const MAX_INSTANCES = 20;
 /**
- * Hybrid is off for now: its Lemmy posts can only be read signed out in the
- * Reddit tab, so opening one leaves Reddit. The drawer doesn't offer it, and
- * a reader that had it on shows Reddit's own feed.
+ * Whether the drawer offers Hybrid. Its Lemmy posts, communities and profiles
+ * open over the feed, read signed out from their instance; voting and
+ * replying on them happen on the instance's own tab. Turned off, a reader
+ * that had it on shows Reddit's own feed.
  */
-const HYBRID_ENABLED = false;
+const HYBRID_ENABLED = true;
 
 export const REDDIT: Source = {
   kind: "reddit",

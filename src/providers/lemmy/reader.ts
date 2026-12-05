@@ -101,141 +101,255 @@ export async function lemmyFeed(
   return { posts: found, after: found.length && typeof data.next_page === "string" ? data.next_page : null };
 }
 
-const fetchFeed: ReaderProvider["fetchFeed"] = (sub, sort, t, after) =>
-  lemmyFeed(origin, json, sub, sort, t, after);
+/** Reads one API path of an instance and returns its JSON. */
+export type LemmyGet = (path: string) => Promise<any>;
 
-async function fetchSearch(
-  sub: string,
-  q: string,
-  sort: Parameters<ReaderProvider["fetchSearch"]>[2],
-  after?: string | null,
-): Promise<FeedResponse> {
-  const page = Number(after) || 1;
-  const data = await json(
-    "/api/v3/search" +
-      query({
-        q,
-        type_: "Posts",
-        sort: searchSort(sort),
-        listing_type: "All",
-        ...(isCommunityName(sub) && !LEMMY_FEEDS.includes(sub) && sub !== "Home"
-          ? { community_name: sub }
-          : {}),
-        page,
-        limit: 25,
-      }),
-  );
-  const found = posts(data?.posts);
-  return { posts: found, after: found.length >= 25 ? String(page + 1) : null };
-}
+/**
+ * The Lemmy reader's reads for the instance at `origin`, made with `json`:
+ * through the page bridge on the instance's own tab, or signed out straight
+ * from the reader for the hybrid feed on Reddit, where a Lemmy post, community
+ * or profile opens over the feed instead of leaving Reddit.
+ */
+export function lemmyReads(origin: string, json: LemmyGet) {
+  const posts = (views: unknown) =>
+    (Array.isArray(views) ? views : []).map((view) => normalizePost(view, origin));
 
-/** Up to `limit` top-level comments with their replies, `PAGE` at a time. */
-async function commentViews(post: number, sort: string, limit: number) {
-  const views: unknown[] = [];
-  let full = false;
-  for (let page = 1; (page - 1) * PAGE < limit; page++) {
+  const fetchFeed: ReaderProvider["fetchFeed"] = (sub, sort, t, after) =>
+    lemmyFeed(origin, json, sub, sort, t, after);
+
+  async function fetchSearch(
+    sub: string,
+    q: string,
+    sort: Parameters<ReaderProvider["fetchSearch"]>[2],
+    after?: string | null,
+  ): Promise<FeedResponse> {
+    const page = Number(after) || 1;
     const data = await json(
-      "/api/v3/comment/list" +
-        query({ post_id: post, sort, max_depth: 8, type_: "All", limit: PAGE, page }),
+      "/api/v3/search" +
+        query({
+          q,
+          type_: "Posts",
+          sort: searchSort(sort),
+          listing_type: "All",
+          ...(isCommunityName(sub) && !LEMMY_FEEDS.includes(sub) && sub !== "Home"
+            ? { community_name: sub }
+            : {}),
+          page,
+          limit: 25,
+        }),
     );
-    const list: any[] = Array.isArray(data?.comments) ? data.comments : [];
-    views.push(...list);
-    const roots = list.filter((view) => String(view?.comment?.path).split(".").length === 2);
-    full = roots.length >= PAGE;
-    if (!full) break;
+    const found = posts(data?.posts);
+    return { posts: found, after: found.length >= 25 ? String(page + 1) : null };
   }
-  return { views, more: full };
-}
 
-const memo = new Map<string, { at: number; value: Promise<PostResponse> }>();
-/** A post and its comments, kept for a minute unless `fresh`. */
-function fetchPost(
-  id: string,
-  sort: Parameters<ReaderProvider["fetchPost"]>[1],
-  limit: number,
-  fresh: boolean,
-): Promise<PostResponse> {
-  const key = id + ":" + sort + ":" + limit;
-  const hit = memo.get(key);
-  if (!fresh && hit && Date.now() - hit.at < 60000) return hit.value;
-  const value = (async () => {
-    const n = postNumber(id);
-    const [data, comments] = await Promise.all([
-      json("/api/v3/post" + query({ id: n })),
-      commentViews(n, commentSort(sort), Math.max(limit, 1)),
+  /** Up to `limit` top-level comments with their replies, `PAGE` at a time. */
+  async function commentViews(post: number, sort: string, limit: number) {
+    const views: unknown[] = [];
+    let full = false;
+    for (let page = 1; (page - 1) * PAGE < limit; page++) {
+      const data = await json(
+        "/api/v3/comment/list" +
+          query({ post_id: post, sort, max_depth: 8, type_: "All", limit: PAGE, page }),
+      );
+      const list: any[] = Array.isArray(data?.comments) ? data.comments : [];
+      views.push(...list);
+      const roots = list.filter((view) => String(view?.comment?.path).split(".").length === 2);
+      full = roots.length >= PAGE;
+      if (!full) break;
+    }
+    return { views, more: full };
+  }
+
+  const memo = new Map<string, { at: number; value: Promise<PostResponse> }>();
+  /** A post and its comments, kept for a minute unless `fresh`. */
+  function fetchPost(
+    id: string,
+    sort: Parameters<ReaderProvider["fetchPost"]>[1],
+    limit: number,
+    fresh: boolean,
+  ): Promise<PostResponse> {
+    const key = id + ":" + sort + ":" + limit;
+    const hit = memo.get(key);
+    if (!fresh && hit && Date.now() - hit.at < 60000) return hit.value;
+    const value = (async () => {
+      const n = postNumber(id);
+      const [data, comments] = await Promise.all([
+        json("/api/v3/post" + query({ id: n })),
+        commentViews(n, commentSort(sort), Math.max(limit, 1)),
+      ]);
+      if (!data?.post_view) throw new ApiFailure("This post is unavailable.");
+      return {
+        post: normalizePost(data.post_view, origin),
+        comments: normalizeComments(comments.views as any[], origin),
+        moreComments: comments.more,
+      };
+    })();
+    memo.set(key, { at: Date.now(), value });
+    value.catch(() => memo.delete(key));
+    return value;
+  }
+
+  /** A comment with up to `context` parents above it and its replies below. */
+  async function fetchContext(
+    id: string,
+    comment: string,
+    sort: Parameters<ReaderProvider["fetchContext"]>[2],
+    context = 3,
+  ): Promise<PostResponse> {
+    const c = commentNumber(comment);
+    const [data, below] = await Promise.all([
+      json("/api/v3/post" + query({ id: postNumber(id) })),
+      json("/api/v3/comment/list" + query({ parent_id: c, sort: commentSort(sort), max_depth: 8, type_: "All" })),
     ]);
     if (!data?.post_view) throw new ApiFailure("This post is unavailable.");
+    const views: any[] = Array.isArray(below?.comments) ? below.comments : [];
+    const own = views.find((view) => view?.comment?.id === c);
+    const ancestors = String(own?.comment?.path ?? "")
+      .split(".")
+      .map(Number)
+      .filter((n) => n && n !== c)
+      .slice(-context);
+    const above = await Promise.all(
+      ancestors.map((n) =>
+        json("/api/v3/comment" + query({ id: n }))
+          .then((reply) => reply?.comment_view)
+          .catch(() => null),
+      ),
+    );
     return {
       post: normalizePost(data.post_view, origin),
-      comments: normalizeComments(comments.views as any[], origin),
-      moreComments: comments.more,
+      comments: normalizeComments([...above.filter(Boolean), ...views], origin),
+      moreComments: false,
     };
-  })();
-  memo.set(key, { at: Date.now(), value });
-  value.catch(() => memo.delete(key));
-  return value;
-}
+  }
 
-/** A comment with up to `context` parents above it and its replies below. */
-async function fetchContext(
-  id: string,
-  comment: string,
-  sort: Parameters<ReaderProvider["fetchContext"]>[2],
-  context = 3,
-): Promise<PostResponse> {
-  const c = commentNumber(comment);
-  const [data, below] = await Promise.all([
-    json("/api/v3/post" + query({ id: postNumber(id) })),
-    json("/api/v3/comment/list" + query({ parent_id: c, sort: commentSort(sort), max_depth: 8, type_: "All" })),
-  ]);
-  if (!data?.post_view) throw new ApiFailure("This post is unavailable.");
-  const views: any[] = Array.isArray(below?.comments) ? below.comments : [];
-  const own = views.find((view) => view?.comment?.id === c);
-  const ancestors = String(own?.comment?.path ?? "")
-    .split(".")
-    .map(Number)
-    .filter((n) => n && n !== c)
-    .slice(-context);
-  const above = await Promise.all(
-    ancestors.map((n) =>
-      json("/api/v3/comment" + query({ id: n }))
-        .then((reply) => reply?.comment_view)
-        .catch(() => null),
-    ),
-  );
-  return {
-    post: normalizePost(data.post_view, origin),
-    comments: normalizeComments([...above.filter(Boolean), ...views], origin),
-    moreComments: false,
+  async function fetchReplies(
+    _post: string,
+    comment: string,
+    sort: Parameters<ReaderProvider["fetchReplies"]>[2],
+  ): Promise<RepliesResponse> {
+    const data = await json(
+      "/api/v3/comment/list" +
+        query({ parent_id: commentNumber(comment), sort: commentSort(sort), max_depth: 8, type_: "All" }),
+    );
+    // The list starts at the comment itself.
+    const tree = normalizeComments(data?.comments, origin);
+    const parent = tree.find((node) => node.id === comment) ?? tree[0];
+    if (!parent)
+      throw new ApiFailure("Lemmy did not return this thread. Open it on Lemmy to continue.");
+    return { replies: parent.replies, more: parent.moreReplies };
+  }
+
+  const FEED_TITLES: Record<string, string> = {
+    Home: "Your Lemmy feed",
+    All: "Everything this instance knows",
+    Local: `Posts on ${new URL(origin).hostname}`,
   };
-}
+  async function fetchAbout(sub: string): Promise<AboutResponse> {
+    if (FEED_TITLES[sub]) return { about: { name: sub, title: FEED_TITLES[sub], nsfw: false } };
+    return normalizeAbout(await json("/api/v3/community" + query({ name: sub })), sub);
+  }
+  async function fetchUserAbout(name: string) {
+    const about = normalizeUser(await json("/api/v3/user" + query({ username: name, limit: 1 })));
+    if (!about) throw new ApiFailure("This account is unavailable.");
+    return about;
+  }
 
-async function fetchReplies(
-  _post: string,
-  comment: string,
-  sort: Parameters<ReaderProvider["fetchReplies"]>[2],
-): Promise<RepliesResponse> {
-  const data = await json(
-    "/api/v3/comment/list" +
-      query({ parent_id: commentNumber(comment), sort: commentSort(sort), max_depth: 8, type_: "All" }),
-  );
-  // The list starts at the comment itself.
-  const tree = normalizeComments(data?.comments, origin);
-  const parent = tree.find((node) => node.id === comment) ?? tree[0];
-  if (!parent)
-    throw new ApiFailure("Lemmy did not return this thread. Open it on Lemmy to continue.");
-  return { replies: parent.replies, more: parent.moreReplies };
-}
+  async function fetchUserListing(
+    name: string,
+    section: Parameters<ReaderProvider["fetchUserListing"]>[1],
+    sort: Parameters<ReaderProvider["fetchUserListing"]>[2],
+    t: Parameters<ReaderProvider["fetchUserListing"]>[3],
+    after?: string | null,
+  ): Promise<ListingResponse> {
+    // Lemmy shows a profile's posts and comments together; voted, hidden
+    // and saved lists aren't public.
+    if (!["overview", "comments", "submitted"].includes(section))
+      return { items: [], after: null };
+    const page = Number(after) || 1;
+    const data = await json(
+      "/api/v3/user" + query({ username: name, sort: feedSort(sort, t), page, limit: 20 }),
+    );
+    const items = normalizeUserListing(data, origin).filter(
+      (item) =>
+        section === "overview" ||
+        (section === "comments" ? item.type === "comment" : item.type === "post"),
+    );
+    const more =
+      (Array.isArray(data?.posts) && data.posts.length >= 20) ||
+      (Array.isArray(data?.comments) && data.comments.length >= 20);
+    return { items, after: more ? String(page + 1) : null };
+  }
 
-const FEED_TITLES: Record<string, string> = {
-  Home: "Your Lemmy feed",
-  All: "Everything this instance knows",
-  Local: `Posts on ${pageUrl.hostname}`,
-};
-async function fetchAbout(sub: string): Promise<AboutResponse> {
-  if (FEED_TITLES[sub]) return { about: { name: sub, title: FEED_TITLES[sub], nsfw: false } };
-  return normalizeAbout(await json("/api/v3/community" + query({ name: sub })), sub);
+  /**
+   * One user's posts or comments that match a search. Lemmy's search finds the
+   * words in order and knows nothing of "any of" or "none of", so it gets the
+   * phrase and words, and the rest is checked here.
+   */
+  async function searchUser(
+    name: string,
+    search: CommentQuery,
+    kind: SearchKind,
+    sort: ProfileSearchSort,
+    after?: string | null,
+  ): Promise<ListingResponse> {
+    const user = await json("/api/v3/user" + query({ username: name, limit: 1 }));
+    const creator = Number(user?.person_view?.person?.id);
+    if (!Number.isInteger(creator)) throw new ApiFailure("This account is unavailable.");
+    const page = Number(after) || 1;
+    const data = await json(
+      "/api/v3/search" +
+        query({
+          q: [search.phrase, ...search.all].filter(Boolean).join(" "),
+          type_: kind === "post" ? "Posts" : "Comments",
+          creator_id: creator,
+          sort: searchSort(sort),
+          listing_type: "All",
+          ...(search.community && isCommunityName(search.community)
+            ? { community_name: search.community }
+            : {}),
+          page,
+          limit: PAGE,
+        }),
+    );
+    const list = kind === "post" ? data?.posts : data?.comments;
+    const items = normalizeUserListing(
+      kind === "post" ? { posts: list } : { comments: list },
+      origin,
+    ).filter((item) => matchesText(itemText(item), search));
+    const more = Array.isArray(list) && list.length >= PAGE;
+    return { items, after: more ? String(page + 1) : null };
+  }
+
+  return {
+    fetchFeed,
+    fetchSearch,
+    fetchPost,
+    fetchContext,
+    fetchReplies,
+    fetchAbout,
+    fetchUserAbout,
+    fetchUserListing,
+    searchUser,
+    fetchModerators: async (sub: string) =>
+      normalizeModerators(await json("/api/v3/community" + query({ name: sub }))),
+  } satisfies Partial<ReaderProvider>;
 }
+export type LemmyReads = ReturnType<typeof lemmyReads>;
+
+const reads = lemmyReads(origin, json);
+const {
+  fetchFeed,
+  fetchSearch,
+  fetchPost,
+  fetchContext,
+  fetchReplies,
+  fetchAbout,
+  fetchUserAbout,
+  fetchUserListing,
+  searchUser,
+} = reads;
+
 
 async function fetchSubscriptions(): Promise<Community[]> {
   const data = await json("/api/v3/site");
@@ -248,77 +362,6 @@ async function fetchSubscriptions(): Promise<Community[]> {
 
 const fetchAccount = (): Promise<Account | null> => bridge<Account | null>("me");
 
-async function fetchUserAbout(name: string) {
-  const about = normalizeUser(await json("/api/v3/user" + query({ username: name, limit: 1 })));
-  if (!about) throw new ApiFailure("This account is unavailable.");
-  return about;
-}
-
-async function fetchUserListing(
-  name: string,
-  section: Parameters<ReaderProvider["fetchUserListing"]>[1],
-  sort: Parameters<ReaderProvider["fetchUserListing"]>[2],
-  t: Parameters<ReaderProvider["fetchUserListing"]>[3],
-  after?: string | null,
-): Promise<ListingResponse> {
-  // Lemmy shows a profile's posts and comments together; voted, hidden
-  // and saved lists aren't public.
-  if (!["overview", "comments", "submitted"].includes(section))
-    return { items: [], after: null };
-  const page = Number(after) || 1;
-  const data = await json(
-    "/api/v3/user" + query({ username: name, sort: feedSort(sort, t), page, limit: 20 }),
-  );
-  const items = normalizeUserListing(data, origin).filter(
-    (item) =>
-      section === "overview" ||
-      (section === "comments" ? item.type === "comment" : item.type === "post"),
-  );
-  const more =
-    (Array.isArray(data?.posts) && data.posts.length >= 20) ||
-    (Array.isArray(data?.comments) && data.comments.length >= 20);
-  return { items, after: more ? String(page + 1) : null };
-}
-
-/**
- * One user's posts or comments that match a search. Lemmy's search finds the
- * words in order and knows nothing of "any of" or "none of", so it gets the
- * phrase and words, and the rest is checked here.
- */
-async function searchUser(
-  name: string,
-  search: CommentQuery,
-  kind: SearchKind,
-  sort: ProfileSearchSort,
-  after?: string | null,
-): Promise<ListingResponse> {
-  const user = await json("/api/v3/user" + query({ username: name, limit: 1 }));
-  const creator = Number(user?.person_view?.person?.id);
-  if (!Number.isInteger(creator)) throw new ApiFailure("This account is unavailable.");
-  const page = Number(after) || 1;
-  const data = await json(
-    "/api/v3/search" +
-      query({
-        q: [search.phrase, ...search.all].filter(Boolean).join(" "),
-        type_: kind === "post" ? "Posts" : "Comments",
-        creator_id: creator,
-        sort: searchSort(sort),
-        listing_type: "All",
-        ...(search.community && isCommunityName(search.community)
-          ? { community_name: search.community }
-          : {}),
-        page,
-        limit: PAGE,
-      }),
-  );
-  const list = kind === "post" ? data?.posts : data?.comments;
-  const items = normalizeUserListing(
-    kind === "post" ? { posts: list } : { comments: list },
-    origin,
-  ).filter((item) => matchesText(itemText(item), search));
-  const more = Array.isArray(list) && list.length >= PAGE;
-  return { items, after: more ? String(page + 1) : null };
-}
 
 let me: Promise<Account | null> | null = null;
 /**
@@ -423,8 +466,7 @@ export const lemmyReader: ReaderProvider = {
   fetchFriends: async () => [],
   // A Lemmy community's rules are part of its sidebar.
   fetchRules: async () => [],
-  fetchModerators: async (sub) =>
-    normalizeModerators(await json("/api/v3/community" + query({ name: sub }))),
+  fetchModerators: reads.fetchModerators,
   fetchWiki: async () => "",
   runAction: (op, args = {}) => bridge("action", undefined, { op, args }),
   // An image on the instance's image server, embedded by its URL.

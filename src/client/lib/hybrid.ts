@@ -3,19 +3,40 @@
  * through the bridge, mixed with each listed instance's Local feed read
  * straight from the instance's API. Those reads are signed out (no cookies),
  * and Lemmy's API allows any origin, so no sign-in ever reaches the reader.
- * Lemmy's posts open on their instance, where OpenRelay reads them in full.
+ * Lemmy's posts, communities and profiles open over the feed, read the same
+ * way; voting and replying stay on the instance's own tab.
  */
-import type { FeedResponse, FeedSort, Timeframe } from "../../shared/api";
+import type {
+  AboutResponse,
+  LinkTarget,
+  FeedResponse,
+  FeedSort,
+  ListingResponse,
+  PostResponse,
+  RepliesResponse,
+  Timeframe,
+  UserAbout,
+} from "../../shared/api";
 import { ApiFailure } from "../../shared/api";
 import { pageUrl } from "../../extension/bridge";
 import { providerOf } from "../../providers/hosts";
-import { lemmyFeed } from "../../providers/lemmy/reader";
-import { allowedApiPath, hostTag, lemmyNumber } from "../../providers/lemmy/lemmy";
+import { lemmyFeed, lemmyReads, type LemmyReads } from "../../providers/lemmy/reader";
+import type { ReaderProvider } from "../../providers/types";
 import {
+  allowedApiPath,
+  hostTag,
+  lemmyNumber,
+  resolveLink as resolveLemmyLink,
+} from "../../providers/lemmy/lemmy";
+import {
+  actorInstance,
   decodeCursor,
   encodeCursor,
+  hybridComments,
+  hybridListing,
   hybridPost,
   mergeFeeds,
+  qualifiedName,
 } from "../../providers/hybrid";
 import { hybridMode, instances } from "./sources";
 import { toast } from "./platform";
@@ -132,4 +153,129 @@ export async function fetchHybridFeed(
     }
   });
   return { posts: mergeFeeds(pages, sort), after: encodeCursor(next) };
+}
+
+const readers = new Map<string, LemmyReads>();
+/** The signed-out reads of a listed instance, made once per reader. */
+const instanceReads = (host: string): LemmyReads => {
+  let reads = readers.get(host);
+  if (!reads) readers.set(host, (reads = lemmyReads(`https://${host}`, instanceGet(host))));
+  return reads;
+};
+
+const UNLISTED = "Add its Lemmy instance to open it.";
+
+/** The instance a hybrid post or comment is read from. */
+function itemInstance(id: string): { host: string; reads: LemmyReads } {
+  const host = itemHost(id);
+  if (!host) throw new ApiFailure(UNLISTED);
+  return { host, reads: instanceReads(host) };
+}
+
+/** The instance a hybrid community or user is read from, and its name there. */
+function actor(name: string): { host: string; name: string; reads: LemmyReads } {
+  const found = actorInstance(name, instances());
+  if (!found) throw new ApiFailure(UNLISTED);
+  return { ...found, reads: instanceReads(found.host) };
+}
+
+const postPage = (page: PostResponse, host: string): PostResponse => ({
+  ...page,
+  post: hybridPost(page.post, host),
+  comments: hybridComments(page.comments, host),
+});
+const feedPage = (page: FeedResponse, host: string): FeedResponse => ({
+  ...page,
+  posts: page.posts.map((post) => hybridPost(post, host)),
+});
+const listingPage = (page: ListingResponse, host: string): ListingResponse => ({
+  ...page,
+  items: hybridListing(page.items, host),
+});
+
+type Reads = Pick<
+  ReaderProvider,
+  | "fetchPost"
+  | "fetchContext"
+  | "fetchReplies"
+  | "fetchFeed"
+  | "fetchSearch"
+  | "fetchAbout"
+  | "fetchRules"
+  | "fetchModerators"
+  | "fetchUserAbout"
+  | "fetchUserListing"
+  | "searchUser"
+>;
+
+/**
+ * The reads that open a hybrid item over the feed, from its own instance and
+ * signed out. Each takes the Reddit tab's ID or `name@host` and gives back
+ * names written with their instance, like the feed's.
+ */
+export const hybridReads: Reads = {
+  fetchPost: async (id, sort, limit, fresh) => {
+    const { host, reads } = itemInstance(id);
+    return postPage(await reads.fetchPost(id, sort, limit, fresh), host);
+  },
+  fetchContext: async (id, comment, sort, context) => {
+    const { host, reads } = itemInstance(id);
+    return postPage(await reads.fetchContext(id, comment, sort, context), host);
+  },
+  fetchReplies: async (post, comment, sort): Promise<RepliesResponse> => {
+    const { host, reads } = itemInstance(post);
+    const page = await reads.fetchReplies(post, comment, sort);
+    return { ...page, replies: hybridComments(page.replies, host) };
+  },
+  fetchFeed: async (sub, sort, t, after) => {
+    const { host, name, reads } = actor(sub);
+    return feedPage(await reads.fetchFeed(name, sort, t, after), host);
+  },
+  fetchSearch: async (sub, q, sort, after) => {
+    const { host, name, reads } = actor(sub);
+    return feedPage(await reads.fetchSearch(name, q, sort, after), host);
+  },
+  fetchAbout: async (sub): Promise<AboutResponse> => {
+    const { name, reads } = actor(sub);
+    const { about } = await reads.fetchAbout(name);
+    // Shown under the name it was opened by, `name@host`.
+    return { about: { ...about, name: sub } };
+  },
+  // A Lemmy community's rules are part of its sidebar.
+  fetchRules: async () => [],
+  fetchModerators: async (sub) => {
+    const { host, name, reads } = actor(sub);
+    const mods = await reads.fetchModerators(name);
+    return mods.map((mod) => ({ ...mod, name: qualifiedName(mod.name, host) }));
+  },
+  fetchUserAbout: async (user): Promise<UserAbout> => {
+    const { name, reads } = actor(user);
+    return { ...(await reads.fetchUserAbout(name)), name: user };
+  },
+  fetchUserListing: async (user, section, sort, t, after) => {
+    const { host, name, reads } = actor(user);
+    return listingPage(await reads.fetchUserListing(name, section, sort, t, after), host);
+  },
+  searchUser: async (user, search, kind, sort, after) => {
+    const { host, name, reads } = actor(user);
+    return listingPage(await reads.searchUser(name, search, kind, sort, after), host);
+  },
+};
+
+/**
+ * Where a link to a listed instance leads in the Reddit tab: its posts and
+ * communities open over the feed like the hybrid feed's. `null` for any
+ * other link, which Reddit's rules resolve.
+ */
+export function resolveInstanceLink(href: string): LinkTarget | null {
+  if (providerOf(pageUrl) !== "reddit") return null;
+  let host: string;
+  try {
+    host = new URL(href.trim()).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (!instances().includes(host)) return null;
+  const target = resolveLemmyLink(href, `https://${host}`);
+  return target?.kind === "sub" ? { kind: "sub", name: qualifiedName(target.name, host) } : target;
 }

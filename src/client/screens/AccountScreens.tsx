@@ -2,6 +2,7 @@
 // Relay's listing_fragment_profile / _messages / _moderator, friendslist,
 // submit_text / submit_link and newmessage layouts.
 
+import { isLemmyName } from "../lib/hybrid";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GALLERY_MAX, GALLERY_MIN, IMAGE_TYPES } from "../../providers/upload";
 import type {
@@ -174,6 +175,8 @@ export const ProfileScreen = ({ user }: { user: string }) => {
   const { prefs } = usePrefs();
   const account = useAccount();
   const own = account?.name.toLowerCase() === user.toLowerCase();
+  // A hybrid feed's Lemmy user, read signed out from their instance.
+  const lemmy = isLemmyName(user);
   const [about, setAbout] = useState<UserAbout | null>(null);
   const [aboutError, setAboutError] = useState("");
   const [section, setSection] = useState<ProfileSection>("overview");
@@ -250,7 +253,7 @@ export const ProfileScreen = ({ user }: { user: string }) => {
       },
     },
     { icon: "category", label: "Section", onClick: pickSection },
-    ...(own || !account
+    ...(own || !account || lemmy
       ? []
       : [
           {
@@ -322,7 +325,7 @@ export const ProfileScreen = ({ user }: { user: string }) => {
         actions={actions}
         fabIndex={2}
         fab={
-          own || !account
+          own || !account || lemmy
             ? undefined
             : {
                 icon: "mail",
