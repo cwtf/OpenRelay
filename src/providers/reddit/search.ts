@@ -1,4 +1,4 @@
-import type { CommentSearchSort } from "../../shared/api.ts";
+import type { ProfileSearchSort } from "../../shared/api.ts";
 
 /**
  * Reddit's HTML search, for sessions that get 403 from `/search.json`. Only
@@ -125,7 +125,7 @@ export type CommentResult = {
 export type CommentSearchPage = { comments: CommentResult[]; next: string | null };
 
 /** New Reddit's comment search for a query (`author:` and all). */
-export function commentSearchPath(q: string, sort: CommentSearchSort): string {
+export function commentSearchPath(q: string, sort: ProfileSearchSort): string {
   return "/search/?" + new URLSearchParams({ q, type: "comments", sort });
 }
 

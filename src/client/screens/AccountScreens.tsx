@@ -18,14 +18,15 @@ import { usePrefs } from "../app/prefs";
 import { Icon } from "../components/Icon";
 import {
   AdvancedSearchSheet,
-  ArchiveCommentSearch,
-  CommentSearchHeader,
+  ArchiveSearch,
+  ProfileSearchHeader,
+  ScopeSwitch,
   boxText,
   newSearch,
   searchFilterCount,
   withTypedText,
-  type CommentSearch,
-} from "../components/CommentSearch";
+  type ProfileSearch,
+} from "../components/ProfileSearch";
 import {
   CommentCard,
   MessageCard,
@@ -58,8 +59,7 @@ import {
   fetchUserAbout,
   fetchUserListing,
   runAction,
-  searchUserComments,
-  type CommentSearchSort,
+  type ProfileSearchSort,
   uploadImage,
   type InboxSection,
   type ModFilter,
@@ -73,6 +73,8 @@ import { compact, plural, timeframeLabel } from "../lib/format";
 import { hasTerms } from "../../providers/commentQuery";
 import { toast } from "../lib/platform";
 import { useListing } from "../lib/useListing";
+import { searchProfile } from "../lib/profileSearch";
+import { itemId as listingItemId, type SearchScope } from "../../providers/profileSearch";
 import { Avatar } from "./FeedScreen";
 
 /** A username; on Lemmy also `name@instance`. */
@@ -259,8 +261,8 @@ export const ProfileScreen = ({ user }: { user: string }) => {
             type="button"
             className="icon-btn"
             data-ripple
-            aria-label={`Search ${site.userLabel(user)}'s comments`}
-            title="Search comments"
+            aria-label={`Search ${site.userLabel(user)}`}
+            title="Search posts and comments"
             onClick={() => nav.openProfileSearch(user)}
           >
             <Icon name="search" />
@@ -318,53 +320,59 @@ export const ProfileScreen = ({ user }: { user: string }) => {
 
 // ----------------------------------------------------------- comment search
 
-const SEARCH_SORT_LABEL: Record<CommentSearchSort, string> = {
+const SEARCH_SORT_LABEL: Record<ProfileSearchSort, string> = {
   relevance: "Relevance",
   new: "New",
   top: "Top",
 };
 
+const SCOPE_LABEL: Record<SearchScope, string> = {
+  all: "Posts and comments",
+  post: "Posts",
+  comment: "Comments",
+};
+
 /**
- * A profile's comments that match a search, opened from the profile's search
- * icon: its own screen, so back closes it like any other.
+ * A profile's posts and comments that match a search, opened from the
+ * profile's search icon: its own screen, so back closes it like any other.
  */
 export const ProfileSearchScreen = ({ user }: { user: string }) => {
   const nav = useNav();
   const { prefs } = usePrefs();
-  // The box's text, and the search it ran (none until one is run).
+  // The box's text, the switch, and the search it ran (none until one is run).
   const [draft, setDraft] = useState("");
-  const [search, setSearch] = useState<CommentSearch | null>(null);
+  const [scope, setScope] = useState<SearchScope>("all");
+  const [search, setSearch] = useState<ProfileSearch | null>(null);
   const searchKey = search ? JSON.stringify(search) : "";
   const list = useListing(`${user}:search:${searchKey}`, (after) =>
     search
-      ? searchUserComments(user, search.query, search.sort, after)
+      ? searchProfile(user, search.query, search.scope, search.sort, after)
       : Promise.resolve({ items: [], after: null }),
   );
   const clear = () => {
     setDraft("");
     setSearch(null);
   };
-  const run = (next: CommentSearch) => {
+  const run = (next: ProfileSearch) => {
     if (!hasTerms(next.query)) return clear();
     setSearch(next);
     setDraft(boxText(next));
   };
-  const current = () => withTypedText(search ?? newSearch("new"), draft);
+  const current = () => withTypedText({ ...(search ?? newSearch("new")), scope }, draft);
   const openAdvanced = () =>
     nav.openSheet((onClosed) => (
       <AdvancedSearchSheet user={user} initial={current()} onSearch={run} onClosed={onClosed} />
     ));
-  const shown = useMemo(
-    () =>
-      new Set(
-        list.items.flatMap((item) => (item.type === "comment" ? [item.comment.id] : [])),
-      ),
-    [list.items],
-  );
+  const pickScope = (next: SearchScope) => {
+    setScope(next);
+    // A search already run runs again for the new choice.
+    if (search) setSearch({ ...search, scope: next });
+  };
+  const shown = useMemo(() => new Set(list.items.map(listingItemId)), [list.items]);
 
   return (
     <>
-      <CommentSearchHeader
+      <ProfileSearchHeader
         user={user}
         draft={draft}
         onDraft={setDraft}
@@ -375,12 +383,18 @@ export const ProfileSearchScreen = ({ user }: { user: string }) => {
       />
       <div className="scroller">
         <div className="feed has-bottom-bar" data-layout={prefs.layout}>
+          <ScopeSwitch scope={scope} onScope={pickScope} />
           <div className="search-scope">
-            Comments by {site.userLabel(user)}
+            {SCOPE_LABEL[scope]} by {site.userLabel(user)}
             {search ? ` · ${SEARCH_SORT_LABEL[search.sort]}` : ""}
           </div>
           {search ? (
             <>
+              {list.notice ? (
+                <p className="search-notice" role="status">
+                  {list.notice}
+                </p>
+              ) : null}
               <ListingRows items={list.items} />
               <ListFooter
                 status={list.status}
@@ -389,28 +403,24 @@ export const ProfileSearchScreen = ({ user }: { user: string }) => {
                 hasMore={Boolean(list.after)}
                 onMore={list.more}
                 onRetry={list.reload}
-                empty={`${site.name} found no comments for this search.`}
+                empty={`${site.name} found nothing for this search.`}
               />
               {site.features.archive && list.status !== "loading" && !list.after ? (
-                <ArchiveCommentSearch key={searchKey} user={user} search={search} shown={shown} />
+                <ArchiveSearch key={searchKey} user={user} search={search} shown={shown} />
               ) : null}
             </>
           ) : (
             <div className="feed-state">
               <span>
-                Type words to search {site.userLabel(user)}'s comments, or use Advanced search
-                for phrases, communities and words to leave out.
+                Type words to search {site.userLabel(user)}'s posts and comments, or use Advanced
+                search for phrases, communities and words to leave out.
               </span>
             </div>
           )}
         </div>
       </div>
       <BottomBar
-        actions={
-          search
-            ? [{ icon: "refresh", label: "Refresh", onClick: list.reload }]
-            : []
-        }
+        actions={search ? [{ icon: "refresh", label: "Refresh", onClick: list.reload }] : []}
       />
     </>
   );

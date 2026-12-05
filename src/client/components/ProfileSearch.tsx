@@ -1,5 +1,5 @@
-// Searching a profile's comments (its header's search icon): the search
-// screen's app bar, the Advanced sheet that builds the search for you, and
+// Searching a profile's posts and comments (its header's search icon): the
+// search screen's app bar, the All / Posts / Comments switch, the Advanced sheet that builds the search for you, and
 // the "Search more on Arctic Shift" section under Reddit's results.
 
 import { useEffect, useRef, useState } from "react";
@@ -14,39 +14,51 @@ import {
   redditQuery,
   type CommentQuery,
 } from "../../providers/commentQuery";
-import type { CommentSearchSort } from "../../shared/api";
+import {
+  itemId,
+  mergeItems,
+  type SearchKind,
+  type SearchScope,
+} from "../../providers/profileSearch";
+import type { ProfileSearchSort } from "../../shared/api";
 import {
   ARCHIVE_NAME,
   ArchiveError,
   archivedUserComments,
+  archivedUserPosts,
   dayStart,
   withLive,
   type ArchiveRange,
   type ArchivedResult,
 } from "../lib/archive";
 import { useNav } from "../app/nav";
-import { fetchCommentsById, site } from "../lib/api";
+import { fetchItemsById, site } from "../lib/api";
+import { usePrefs } from "../app/prefs";
+import { PostCard } from "./PostCard";
 import { Icon } from "./Icon";
 import { CommentCard, ReaderMarkdown } from "./ListingCards";
 import { Field } from "./Relay";
 import { Sheet } from "./Sheet";
 
-/** A search of one profile's comments, as the screen keeps it. */
-export type CommentSearch = {
+/** A search of one profile's posts and comments, as the screen keeps it. */
+export type ProfileSearch = {
   query: CommentQuery;
-  sort: CommentSearchSort;
+  /** Posts, comments or both. */
+  scope: SearchScope;
+  sort: ProfileSearchSort;
   /** Dates, for Arctic Shift only: Reddit's comment search has none. */
   range: ArchiveRange;
 };
 
-export const newSearch = (sort: CommentSearchSort): CommentSearch => ({
+export const newSearch = (sort: ProfileSearchSort, scope: SearchScope = "all"): ProfileSearch => ({
   query: emptyQuery(),
+  scope,
   sort,
   range: {},
 });
 
 /** Filters set beyond plain words, for the count on the Advanced button. */
-export const searchFilterCount = (search: CommentSearch | null): number =>
+export const searchFilterCount = (search: ProfileSearch | null): number =>
   search
     ? filterCount(search.query) + Number(Boolean(search.range.from || search.range.to))
     : 0;
@@ -55,7 +67,7 @@ export const searchFilterCount = (search: CommentSearch | null): number =>
  * The search as the box's words change. Filters typed in the box (Reddit's
  * own syntax) replace the Advanced ones they name; the rest stay.
  */
-export function withTypedText(search: CommentSearch, text: string): CommentSearch {
+export function withTypedText(search: ProfileSearch, text: string): ProfileSearch {
   const typed = parseQuery(text);
   const kept = search.query;
   return {
@@ -70,7 +82,7 @@ export function withTypedText(search: CommentSearch, text: string): CommentSearc
   };
 }
 
-const SORTS: { value: CommentSearchSort; label: string }[] = [
+const SORTS: { value: ProfileSearchSort; label: string }[] = [
   { value: "relevance", label: "Relevance" },
   { value: "new", label: "New" },
   { value: "top", label: "Top" },
@@ -80,7 +92,7 @@ const SORTS: { value: CommentSearchSort; label: string }[] = [
  * The comment search screen's app bar: back, the search box (focused when the
  * screen opens), and the Advanced button with how many filters are on.
  */
-export const CommentSearchHeader = ({
+export const ProfileSearchHeader = ({
   user,
   draft,
   onDraft,
@@ -104,7 +116,7 @@ export const CommentSearchHeader = ({
     const timer = window.setTimeout(() => input.current?.focus(), 340);
     return () => window.clearTimeout(timer);
   }, []);
-  const label = `Search ${site.userLabel(user)}'s comments`;
+  const label = `Search ${site.userLabel(user)}`;
   return (
     <header className="appbar is-static is-raised">
       <button type="button" className="icon-btn" data-ripple aria-label="Back" onClick={nav.back}>
@@ -193,8 +205,8 @@ export const AdvancedSearchSheet = ({
   onClosed,
 }: {
   user: string;
-  initial: CommentSearch;
-  onSearch: (search: CommentSearch) => void;
+  initial: ProfileSearch;
+  onSearch: (search: ProfileSearch) => void;
   onClosed: () => void;
 }) => {
   const [all, setAll] = useState(initial.query.all.join(" "));
@@ -261,6 +273,7 @@ export const AdvancedSearchSheet = ({
             close();
             onSearch({
               query,
+              scope: initial.scope,
               sort,
               range: archive ? { ...(from ? { from } : {}), ...(to ? { to } : {}) } : {},
             });
@@ -327,90 +340,149 @@ export const AdvancedSearchSheet = ({
 type ArchiveState = {
   status: "idle" | "loading" | "done" | "error";
   results: ArchivedResult[];
-  /** Where the next page starts, or null at the end. */
-  before: number | null;
+  /** Where each search's next page starts: undefined before it's asked, null at the end. */
+  before: Partial<Record<SearchKind, number | null>>;
   error: string;
+  /** The search that failed while the other didn't. */
+  notice: string;
 };
+
+const archiveMessage = (error: unknown) =>
+  error instanceof ArchiveError ? error.message : new ArchiveError("unreachable").message;
 
 /**
  * "Search more on Arctic Shift", under Reddit's results: nothing is sent
- * until it's pressed. Its finds are shown as Reddit has them now, with the
+ * until it's pressed. It searches what the switch says (posts, comments or
+ * both), newest first. Its finds are shown as Reddit has them now, with the
  * text the search matched when that has changed. Mount it with a `key` per
  * search, so a new search starts over.
  */
-export const ArchiveCommentSearch = ({
+export const ArchiveSearch = ({
   user,
   search,
   shown,
 }: {
   user: string;
-  search: CommentSearch;
-  /** Comments Reddit's search already listed. */
+  search: ProfileSearch;
+  /** What Reddit's search already listed. */
   shown: ReadonlySet<string>;
 }) => {
+  const { prefs } = usePrefs();
   const [state, setState] = useState<ArchiveState>({
     status: "idle",
     results: [],
-    before: null,
+    before: {},
     error: "",
+    notice: "",
   });
+  const kinds: SearchKind[] = search.scope === "all" ? ["post", "comment"] : [search.scope];
+  const pending = kinds.filter((kind) => state.before[kind] !== null);
 
-  const load = async (before: number | null) => {
+  const load = async () => {
     setState((current) => ({ ...current, status: "loading", error: "" }));
-    try {
-      const page = await archivedUserComments(user, search.query, search.range, before);
-      const live = fetchCommentsById
-        ? await fetchCommentsById(page.comments.map((comment) => comment.id)).catch(() => [])
-        : [];
-      setState((current) => {
-        const seen = new Set([...shown, ...current.results.map((result) => result.comment.id)]);
-        return {
-          status: "done",
-          results: [...current.results, ...withLive(page.comments, live, seen)],
-          before: page.before,
-          error: "",
-        };
-      });
-    } catch (error) {
-      setState((current) => ({
-        ...current,
-        status: "error",
-        error:
-          error instanceof ArchiveError ? error.message : new ArchiveError("unreachable").message,
-      }));
+    const asked = pending;
+    const results = await Promise.allSettled(
+      asked.map((kind) =>
+        kind === "post"
+          ? archivedUserPosts(user, search.query, search.range, state.before.post).then(
+              (page) => ({ items: page.items.map((post) => ({ type: "post" as const, post })), before: page.before }),
+            )
+          : archivedUserComments(user, search.query, search.range, state.before.comment).then(
+              (page) => ({
+                items: page.items.map((comment) => ({ type: "comment" as const, comment })),
+                before: page.before,
+              }),
+            ),
+      ),
+    );
+    const found = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+    const failed = results.findIndex((result) => result.status === "rejected");
+    if (!found.length) {
+      const reason = results[0]?.status === "rejected" ? results[0].reason : undefined;
+      setState((current) => ({ ...current, status: "error", error: archiveMessage(reason) }));
+      return;
     }
+    const items = mergeItems(
+      found.flatMap((page) => page.items.filter((item) => item.type === "post")),
+      found.flatMap((page) => page.items.filter((item) => item.type === "comment")),
+      "new",
+    );
+    const live = fetchItemsById
+      ? await fetchItemsById(
+          items.map((item) =>
+            item.type === "post"
+              ? { id: item.post.id }
+              : { id: item.comment.id, postId: item.comment.postId },
+          ),
+        ).catch(() => [])
+      : [];
+    setState((current) => {
+      const seen = new Set([...shown, ...current.results.map((result) => itemId(result.item))]);
+      const before = { ...current.before };
+      results.forEach((result, index) => {
+        before[asked[index]!] = result.status === "fulfilled" ? result.value.before : null;
+      });
+      return {
+        status: "done",
+        results: [...current.results, ...withLive(items, live, seen)],
+        before,
+        error: "",
+        notice:
+          failed >= 0
+            ? `Couldn't search ${asked[failed] === "post" ? "posts" : "comments"} on ${ARCHIVE_NAME}: ${archiveMessage(
+                (results[failed] as PromiseRejectedResult).reason,
+              )}`
+            : current.notice,
+      };
+    });
   };
 
-  const started = state.results.length > 0 || state.status === "done" || state.before !== null;
+  const started = state.status !== "idle" || Object.keys(state.before).length > 0;
   const button = (label: string) => (
-    <button type="button" className="btn is-tonal" onClick={() => void load(state.before)}>
+    <button type="button" className="btn is-tonal" onClick={() => void load()}>
       <Icon name="archive" />
       {label}
     </button>
   );
+  const tag = (result: ArchivedResult) => (
+    <div className="archive-match">
+      <span className="archive-tag">
+        <Icon name="archive" size={14} />
+        {result.gone
+          ? `From ${ARCHIVE_NAME}: ${site.name} no longer shows this`
+          : result.archived
+            ? `Edited since. ${ARCHIVE_NAME} matched an earlier version:`
+            : `Found by ${ARCHIVE_NAME}`}
+      </span>
+      {result.archived && !result.gone ? (
+        <div className="archive-earlier">
+          <ReaderMarkdown source={result.archived} />
+        </div>
+      ) : null}
+    </div>
+  );
 
   return (
     <section className="archive-search" aria-label={`Results from ${ARCHIVE_NAME}`}>
-      {state.results.map((result) => (
-        <CommentCard key={result.comment.id} comment={result.comment}>
-          <div className="archive-match">
-            <span className="archive-tag">
-              <Icon name="archive" size={14} />
-              {result.gone
-                ? `From ${ARCHIVE_NAME}: ${site.name} no longer shows this text`
-                : result.archived
-                  ? `Edited since. ${ARCHIVE_NAME} matched an earlier version:`
-                  : `Found by ${ARCHIVE_NAME}`}
-            </span>
-            {result.archived && !result.gone ? (
-              <div className="archive-earlier">
-                <ReaderMarkdown source={result.archived} />
-              </div>
-            ) : null}
+      {state.results.map((result) =>
+        result.item.type === "comment" ? (
+          <CommentCard key={result.item.comment.id} comment={result.item.comment}>
+            {tag(result)}
+          </CommentCard>
+        ) : (
+          <div className="listing-post" key={result.item.post.id}>
+            <PostCard
+              post={result.item.post}
+              layout={prefs.layout}
+              showThumbnails={prefs.showThumbnails}
+              showSub
+            />
+            <div className="archive-post-tag">{tag(result)}</div>
           </div>
-        </CommentCard>
-      ))}
+        ),
+      )}
       <div className="archive-search-foot">
+        {state.notice ? <p className="archive-note">{state.notice}</p> : null}
         {state.status === "loading" ? (
           <div className="archive-bar" role="status">
             <span className="spinner" aria-hidden />
@@ -431,7 +503,7 @@ export const ArchiveCommentSearch = ({
               Sends {site.userLabel(user)} and your search to {ARCHIVE_NAME}.
             </p>
           </>
-        ) : state.before !== null ? (
+        ) : pending.length ? (
           button(`More from ${ARCHIVE_NAME}`)
         ) : (
           <p className="archive-note">
@@ -445,5 +517,34 @@ export const ArchiveCommentSearch = ({
   );
 };
 
+/** All, Posts or Comments, under the search box. */
+export const ScopeSwitch = ({
+  scope,
+  onScope,
+}: {
+  scope: SearchScope;
+  onScope: (scope: SearchScope) => void;
+}) => (
+  <div className="sort-strip search-scope-switch" role="radiogroup" aria-label="Search in">
+    {SCOPES.map((choice) => (
+      <button
+        key={choice.value}
+        type="button"
+        role="radio"
+        aria-checked={scope === choice.value}
+        className={`filter-chip${scope === choice.value ? " is-selected" : ""}`}
+        onClick={() => onScope(choice.value)}
+      >
+        {choice.label}
+      </button>
+    ))}
+  </div>
+);
+const SCOPES: { value: SearchScope; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "post", label: "Posts" },
+  { value: "comment", label: "Comments" },
+];
+
 /** What the box shows after a search: its words; filters stay on the button. */
-export const boxText = (search: CommentSearch): string => search.query.all.join(" ");
+export const boxText = (search: ProfileSearch): string => search.query.all.join(" ");

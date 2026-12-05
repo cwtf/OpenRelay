@@ -13,7 +13,7 @@ import type {
   SubredditRule,
   UserAbout,
   CommentNode,
-  CommentSearchSort,
+  ProfileSearchSort,
   CommentSort,
   ListingComment,
   Community,
@@ -49,11 +49,11 @@ import {
 import {
   commentSearchPath,
   searchPagePath,
-  type CommentResult,
   type CommentSearchPage,
   type SearchPage,
 } from "./search";
 import { redditQuery, type CommentQuery } from "../commentQuery";
+import type { SearchKind } from "../profileSearch";
 import {
   commentsPath,
   feedPagePath,
@@ -609,17 +609,27 @@ async function fetchUserListing(
   return { items: normalizeListing(data?.data?.children), after: data?.data?.after ?? null };
 }
 /**
- * One user's comments that match a search, from new Reddit's comment search
- * (`/search.json` gives only posts). The page gives the comments' IDs and
- * posts; the comments themselves come from `/api/info`, in the page's order.
- * A cursor is the path of the next page.
+ * One user's posts or comments that match a search, limited by `author:`.
+ * Posts come from the post search (JSON, or Reddit's search page when that's
+ * refused). Comments come from new Reddit's comment search page
+ * (`/search.json` has no comments): it gives the comments' IDs and posts, and
+ * the comments themselves come from `/api/info`, in the page's order; a
+ * cursor is the path of the next page.
  */
-async function searchUserComments(
+async function searchUser(
   name: string,
   search: CommentQuery,
-  sort: CommentSearchSort,
+  kind: SearchKind,
+  sort: ProfileSearchSort,
   after?: string | null,
 ): Promise<ListingResponse> {
+  if (kind === "post") {
+    const page = await fetchSearch("Home", redditQuery(name, search), sort, after);
+    return {
+      items: page.posts.map((post) => ({ type: "post" as const, post })),
+      after: page.after,
+    };
+  }
   const path = after?.startsWith("/") ? after : commentSearchPath(redditQuery(name, search), sort);
   const page = await bridge<CommentSearchPage>("search-page", path, { kind: "comments" });
   // A content script from before comment search reads the page for posts.
@@ -659,7 +669,7 @@ async function searchUserComments(
  */
 async function commentsById(
   ids: string[],
-  known: CommentResult[] = [],
+  known: { id: string; postId?: string }[] = [],
 ): Promise<ListingComment[]> {
   const comments: ListingComment[] = [];
   if (!infoBlocked)
@@ -673,7 +683,7 @@ async function commentsById(
       infoBlocked = true;
     }
   const missing = ids.filter((id) => !comments.some((comment) => comment.id === id));
-  const posts = new Map(known.map((result) => [result.id, result.postId]));
+  const posts = new Map(known.map((ref) => [ref.id, ref.postId]));
   for (let i = 0; i < missing.length; i += 5)
     for (const comment of await Promise.all(
       missing.slice(i, i + 5).map(async (id) => {
@@ -856,8 +866,19 @@ export const redditReader: ReaderProvider = {
   fetchAccount,
   fetchUserAbout,
   fetchUserListing,
-  searchUserComments,
-  fetchCommentsById: (ids) => commentsById(ids),
+  searchUser,
+  fetchItemsById: async (refs) => {
+    const posts = refs.filter((ref) => ref.id.startsWith("t3_")).map((ref) => ref.id);
+    const comments = refs.filter((ref) => ref.id.startsWith("t1_"));
+    const [foundPosts, foundComments] = await Promise.all([
+      posts.length ? postsById(posts) : [],
+      comments.length ? commentsById(comments.map((ref) => ref.id), comments) : [],
+    ]);
+    return [
+      ...foundPosts.map((post) => ({ type: "post" as const, post })),
+      ...foundComments.map((comment) => ({ type: "comment" as const, comment })),
+    ];
+  },
   fetchInbox,
   fetchModListing,
   searchCommunities,

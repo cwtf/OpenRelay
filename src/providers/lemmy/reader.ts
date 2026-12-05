@@ -1,7 +1,7 @@
 import type {
   AboutResponse,
   Account,
-  CommentSearchSort,
+  ProfileSearchSort,
   Community,
   FeedResponse,
   InboxResponse,
@@ -14,6 +14,7 @@ import { ApiFailure } from "../../shared/api";
 import { bridge, pageUrl } from "../../extension/bridge";
 import type { ReaderProvider } from "../types";
 import { matchesText, type CommentQuery } from "../commentQuery";
+import { itemText, type SearchKind } from "../profileSearch";
 import { encodeImage, UPLOAD_TIMEOUT } from "../upload";
 import {
   LEMMY_FEEDS,
@@ -280,14 +281,15 @@ async function fetchUserListing(
 }
 
 /**
- * One user's comments that match a search. Lemmy's search finds the words in
- * order and knows nothing of "any of" or "none of", so it gets the phrase
- * and words, and the rest is checked here.
+ * One user's posts or comments that match a search. Lemmy's search finds the
+ * words in order and knows nothing of "any of" or "none of", so it gets the
+ * phrase and words, and the rest is checked here.
  */
-async function searchUserComments(
+async function searchUser(
   name: string,
   search: CommentQuery,
-  sort: CommentSearchSort,
+  kind: SearchKind,
+  sort: ProfileSearchSort,
   after?: string | null,
 ): Promise<ListingResponse> {
   const user = await json("/api/v3/user" + query({ username: name, limit: 1 }));
@@ -298,7 +300,7 @@ async function searchUserComments(
     "/api/v3/search" +
       query({
         q: [search.phrase, ...search.all].filter(Boolean).join(" "),
-        type_: "Comments",
+        type_: kind === "post" ? "Posts" : "Comments",
         creator_id: creator,
         sort: searchSort(sort),
         listing_type: "All",
@@ -309,10 +311,12 @@ async function searchUserComments(
         limit: PAGE,
       }),
   );
-  const items = normalizeUserListing({ comments: data?.comments }, origin).filter(
-    (item) => item.type === "comment" && matchesText(item.comment.body, search),
-  );
-  const more = Array.isArray(data?.comments) && data.comments.length >= PAGE;
+  const list = kind === "post" ? data?.posts : data?.comments;
+  const items = normalizeUserListing(
+    kind === "post" ? { posts: list } : { comments: list },
+    origin,
+  ).filter((item) => matchesText(itemText(item), search));
+  const more = Array.isArray(list) && list.length >= PAGE;
   return { items, after: more ? String(page + 1) : null };
 }
 
@@ -406,7 +410,7 @@ export const lemmyReader: ReaderProvider = {
   fetchAccount,
   fetchUserAbout,
   fetchUserListing,
-  searchUserComments,
+  searchUser,
   fetchInbox,
   fetchModListing: () => unavailable("Moderation"),
   searchCommunities,

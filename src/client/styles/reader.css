@@ -4979,3 +4979,26 @@ button.appbar-title {
 .feed-state:has(+ .archive-search) {
   min-height: 0;
 }
+
+/* The profile search's All / Posts / Comments switch, and its notes. */
+.search-scope-switch {
+  padding: 10px 12px 0;
+}
+
+.search-scope-switch .filter-chip {
+  flex: 1;
+  justify-content: center;
+}
+
+.search-notice {
+  margin: 0 12px 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--admin);
+  font-size: 13px;
+}
+
+.archive-post-tag {
+  padding: 0 14px 10px;
+}

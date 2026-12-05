@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type Page<T> = { items: T[]; after: string | null };
+/** `notice`: something to say about the page, such as half of it failing. */
+export type Page<T> = { items: T[]; after: string | null; notice?: string };
 
 type State<T> = {
   items: T[];
   after: string | null;
   status: "loading" | "idle" | "more" | "error";
   error: string;
+  notice?: string;
 };
 
 /**
@@ -34,7 +36,13 @@ export function useListing<T>(
       .current(null)
       .then((page) => {
         if (id === request.current)
-          setState({ items: page.items, after: page.after, status: "idle", error: "" });
+          setState({
+            items: page.items,
+            after: page.after,
+            status: "idle",
+            error: "",
+            ...(page.notice ? { notice: page.notice } : {}),
+          });
       })
       .catch((err: unknown) => {
         if (id === request.current)
@@ -66,6 +74,7 @@ export function useListing<T>(
                   items: [...latest.items, ...page.items],
                   after: page.after,
                   status: "idle",
+                  ...(page.notice ? { notice: page.notice } : {}),
                 }
               : latest,
           ),

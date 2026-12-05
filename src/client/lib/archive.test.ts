@@ -9,6 +9,7 @@ import {
   archivedReplies,
   archivedThread,
   archivedUserComments,
+  archivedUserPosts,
   dayStart,
   removedComments,
   sortArchived,
@@ -221,7 +222,7 @@ test("searches one user's archived comments with the query as parameters", async
   assert.equal(requests[1]!.url.searchParams.get("ids"), "post1");
   // Deleted by the author: not shown. Fewer than a page: no next page.
   assert.deepEqual(
-    page.comments.map((c) => [c.id, c.postTitle, c.postId]),
+    page.items.map((c) => [c.id, c.postTitle, c.postId]),
     [["t1_c2", "The post", "t3_post1"]],
   );
   assert.equal(page.before, null);
@@ -239,7 +240,7 @@ test("pages the archive by date and tells a rate limit and a slow query apart", 
   assert.equal(requests[0]!.url.searchParams.has("body"), false);
   assert.equal(page.before, 4901);
   // Titles failed: the comments still come back.
-  assert.equal(page.comments.length, 100);
+  assert.equal(page.items.length, 100);
   serve({
     "/api/comments/search": new Response("", { status: 429, headers: { "X-RateLimit-Reset": "12" } }),
   });
@@ -255,33 +256,60 @@ test("pages the archive by date and tells a rate limit and a slow query apart", 
   assert.equal(dayStart("2020-02-30x"), undefined);
 });
 
-test("shows the archive's finds as Reddit has them now", () => {
-  const listing = (id: string, body: string) => ({
-    id,
-    author: "someone",
-    body,
-    score: 1,
-    createdAt: 0,
-    subreddit: "s",
-    postId: "t3_p",
-    postTitle: "",
-    permalink: "",
+test("searches one user's archived posts, checking the words the archive can't", async () => {
+  serve({
+    "/api/posts/search": {
+      data: [
+        { id: "a1", title: "Oat milk curdles", selftext: "why", author: "someone", subreddit: "cooking", created_utc: 3 },
+        { id: "a2", title: "Coffee with milk", selftext: "", author: "someone", subreddit: "cooking", created_utc: 2 },
+        { id: "a3", title: "milk", selftext: "[deleted]", author: "someone", subreddit: "cooking", created_utc: 1 },
+      ],
+    },
   });
+  const page = await archivedUserPosts(
+    "someone",
+    { ...emptyQuery(), all: ["milk"], none: ["coffee"], community: "cooking" },
+    { to: "2020-01-01" },
+  );
+  const params = requests[0]!.url.searchParams;
+  assert.equal(params.get("query"), "milk");
+  assert.equal(params.get("subreddit"), "cooking");
+  assert.equal(params.get("before"), String(Date.UTC(2020, 0, 2) / 1000));
+  assert.deepEqual(page.items.map((p) => p.id), ["t3_a1"]);
+  assert.equal(page.before, null);
+});
+
+const asItem = (comment: ReturnType<typeof listingOf>) => ({ type: "comment" as const, comment });
+const listingOf = (id: string, body: string) => ({
+  id,
+  author: "someone",
+  body,
+  score: 1,
+  createdAt: 0,
+  subreddit: "s",
+  postId: "t3_p",
+  postTitle: "",
+  permalink: "",
+});
+
+test("shows the archive's finds as Reddit has them now", () => {
+  const listing = listingOf;
   const archived = [
     { ...listing("t1_same", "same"), postTitle: "Title" },
     listing("t1_edited", "old words"),
     listing("t1_deleted", "kept words"),
     listing("t1_gone", "only here"),
     listing("t1_shown", "already listed"),
-  ];
+  ].map(asItem);
   const live = [
     { ...listing("t1_same", "same"), score: 40 },
     listing("t1_edited", "new words"),
     listing("t1_deleted", "[deleted]"),
-  ];
+  ].map(asItem);
   const results = withLive(archived, live, new Set(["t1_shown"]));
+  const comments = results.map((r) => (r.item.type === "comment" ? r.item.comment : null)!);
   assert.deepEqual(
-    results.map((r) => [r.comment.id, r.comment.body, r.archived ?? null, r.gone ?? false]),
+    results.map((r, i) => [comments[i]!.id, comments[i]!.body, r.archived ?? null, r.gone ?? false]),
     [
       ["t1_same", "same", null, false],
       ["t1_edited", "new words", "old words", false],
@@ -289,6 +317,13 @@ test("shows the archive's finds as Reddit has them now", () => {
       ["t1_gone", "only here", "only here", true],
     ],
   );
-  assert.equal(results[0]!.comment.score, 40);
-  assert.equal(results[0]!.comment.postTitle, "Title");
+  assert.equal(comments[0]!.score, 40);
+  assert.equal(comments[0]!.postTitle, "Title");
+  // Posts: Reddit's copy while it shows one, else the archive's.
+  const post = (id: string, extra: object = {}) => ({ type: "post" as const, post: { id, title: id, author: "someone", ...extra } as any });
+  assert.deepEqual(
+    withLive([post("t3_live"), post("t3_removed"), post("t3_missing")], [post("t3_live", { score: 9 }), post("t3_removed", { removed: "mods" })], new Set())
+      .map((r) => [r.item.type === "post" ? r.item.post.id : "", r.gone ?? false, (r.item as any).post.score ?? null]),
+    [["t3_live", false, 9], ["t3_removed", true, null], ["t3_missing", true, null]],
+  );
 });

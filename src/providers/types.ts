@@ -15,7 +15,7 @@ import type {
   AboutResponse,
   Account,
   CommentNode,
-  CommentSearchSort,
+  ProfileSearchSort,
   CommentSort,
   Community,
   FeedResponse,
@@ -25,7 +25,7 @@ import type {
   InboxSection,
   InitResponse,
   LinkTarget,
-  ListingComment,
+  ListingItem,
   ListingResponse,
   ModFilter,
   ModSection,
@@ -41,6 +41,7 @@ import type {
   UserAbout,
 } from "../shared/api.ts";
 import type { CommentQuery } from "./commentQuery.ts";
+import type { SearchKind } from "./profileSearch.ts";
 
 /** One request from the reader, as the bridge carries it. */
 export type PageRequest = {
@@ -153,18 +154,20 @@ export type ReaderProvider = {
     t: Timeframe,
     after?: string | null,
   ): Promise<ListingResponse>;
-  /** A page of one user's comments that match a search. */
-  searchUserComments(
+  /** A page of one user's posts, or comments, that match a search. */
+  searchUser(
     name: string,
     query: CommentQuery,
-    sort: CommentSearchSort,
+    kind: SearchKind,
+    sort: ProfileSearchSort,
     after?: string | null,
   ): Promise<ListingResponse>;
   /**
-   * Comments by fullname as the site shows them now, in no set order;
-   * missing ones are left out. For comments the archive found.
+   * Posts and comments by fullname as the site shows them now, in no set
+   * order; missing ones are left out. For what the archive found. A
+   * comment's `postId` lets the site look it up on its post's page.
    */
-  fetchCommentsById?(ids: string[]): Promise<ListingComment[]>;
+  fetchItemsById?(refs: { id: string; postId?: string }[]): Promise<ListingItem[]>;
   fetchInbox(
     section: InboxSection,
     after?: string | null,

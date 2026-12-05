@@ -2,6 +2,8 @@ import type {
   CommentNode,
   CommentSort,
   ListingComment,
+  ListingItem,
+  PostSummary,
   PostDetail,
   PostResponse,
   RepliesResponse,
@@ -11,13 +13,14 @@ import {
   normalizeListingComment,
   normalizePost,
 } from "../../providers/reddit/reddit.ts";
-import { webSearchText, type CommentQuery } from "../../providers/commentQuery.ts";
+import { matchesText, webSearchText, type CommentQuery } from "../../providers/commentQuery.ts";
+import { itemId, itemText } from "../../providers/profileSearch.ts";
 
 /**
  * Copies of removed threads from Arctic Shift, a community archive that saves
  * Reddit posts and comments within minutes of posting. Nothing is fetched
  * until the reader presses "Restore from archive" on a post, or "Search more
- * on Arctic Shift" under a profile's comment search. The reader fetches from
+ * on Arctic Shift" under a profile's search. The reader fetches from
  * its own frame, so requests carry only the IDs, or the username and search:
  * no Reddit cookies and no referrer.
  */
@@ -281,11 +284,21 @@ export function dayStart(date: string | undefined): number | undefined {
 }
 
 export type ArchiveRange = { from?: string; to?: string };
-export type ArchiveSearchPage = {
-  comments: ListingComment[];
+export type ArchiveSearchPage<T> = {
+  items: T[];
   /** Where the next page starts (epoch seconds), or null at the end. */
   before: number | null;
 };
+
+/** The dates a search asks for: `range` (both days included) up to `before`. */
+function window_(range: ArchiveRange, before?: number | null) {
+  const from = dayStart(range.from);
+  const until = dayStart(range.to);
+  const ends = [before, until === undefined ? undefined : until + DAY].filter(
+    (value): value is number => typeof value === "number",
+  );
+  return { from, end: ends.length ? Math.min(...ends) : undefined };
+}
 
 /**
  * One user's archived comments that match a search, newest first. The
@@ -298,12 +311,8 @@ export async function archivedUserComments(
   search: CommentQuery,
   range: ArchiveRange = {},
   before?: number | null,
-): Promise<ArchiveSearchPage> {
-  const from = dayStart(range.from);
-  const until = dayStart(range.to);
-  const end = Math.min(...[before, until === undefined ? undefined : until + DAY].filter(
-    (value): value is number => typeof value === "number",
-  ));
+): Promise<ArchiveSearchPage<ListingComment>> {
+  const { from, end } = window_(range, before);
   const body = webSearchText(search);
   const raw = await get(
     "/comments/search",
@@ -312,7 +321,7 @@ export async function archivedUserComments(
       ...(body ? { body } : {}),
       ...(search.community ? { subreddit: search.community } : {}),
       ...(from !== undefined ? { after: from } : {}),
-      ...(Number.isFinite(end) ? { before: end } : {}),
+      ...(end !== undefined ? { before: end } : {}),
       sort: "desc",
       limit: SEARCH_PAGE,
     },
@@ -340,44 +349,102 @@ export async function archivedUserComments(
   });
   const oldest = raw.at(-1)?.created_utc;
   return {
-    comments,
+    items: comments,
     before: raw.length >= SEARCH_PAGE && Number(oldest) > 0 ? Number(oldest) : null,
   };
 }
 
 /**
+ * One user's archived posts that match a search, newest first, like
+ * `archivedUserComments`. The archive's post search is a plain keyword
+ * search of the title and text, so it gets the phrase and words, and "any
+ * of" and "none of" are checked here.
+ */
+export async function archivedUserPosts(
+  author: string,
+  search: CommentQuery,
+  range: ArchiveRange = {},
+  before?: number | null,
+): Promise<ArchiveSearchPage<PostSummary>> {
+  const { from, end } = window_(range, before);
+  const words = [search.phrase, ...search.all].filter(Boolean).join(" ");
+  const raw = await get(
+    "/posts/search",
+    {
+      author,
+      ...(words ? { query: words } : {}),
+      ...(search.community ? { subreddit: search.community } : {}),
+      ...(from !== undefined ? { after: from } : {}),
+      ...(end !== undefined ? { before: end } : {}),
+      sort: "desc",
+      limit: SEARCH_PAGE,
+    },
+    true,
+  );
+  const posts = raw
+    .filter((p) => usable(p, p?.selftext) && p?.id)
+    .map((p) => normalizePost(p))
+    .filter((post) => matchesText(itemText({ type: "post", post }), search));
+  const oldest = raw.at(-1)?.created_utc;
+  return {
+    items: posts,
+    before: raw.length >= SEARCH_PAGE && Number(oldest) > 0 ? Number(oldest) : null,
+  };
+}
+
+/** A Reddit post or comment no longer showing its text. */
+const isGone = (item: ListingItem): boolean =>
+  item.type === "post"
+    ? Boolean(item.post.removed) || item.post.author === "[deleted]"
+    : item.comment.body === "[deleted]" || item.comment.body === "[removed]";
+
+/**
  * The archive's finds as Reddit shows them now: Reddit's copy (score, vote,
- * current text) where it still has one, the archived text where Reddit's is
- * gone, and `archived` set to the text the search matched when the comment
- * was deleted or edited since. Comments already in `shown` are left out.
+ * current text) where it still has one, the archived copy where Reddit's is
+ * gone, and for a comment edited since, `archived` set to the text the
+ * search matched. Items already in `shown` are left out.
  */
 export function withLive(
-  archived: ListingComment[],
-  live: ListingComment[],
+  archived: ListingItem[],
+  live: ListingItem[],
   shown: ReadonlySet<string>,
 ): ArchivedResult[] {
-  const current = new Map(live.map((comment) => [comment.id, comment]));
+  const current = new Map(live.map((item) => [itemId(item), item]));
   return archived
-    .filter((comment) => !shown.has(comment.id))
-    .map((copy) => {
-      const now = current.get(copy.id);
-      if (!now) return { comment: copy, archived: copy.body, gone: true };
-      if (now.body === "[deleted]" || now.body === "[removed]")
+    .filter((item) => !shown.has(itemId(item)))
+    .map((copy): ArchivedResult => {
+      const now = current.get(itemId(copy));
+      if (!now) return { item: copy, ...(copy.type === "comment" ? { archived: copy.comment.body } : {}), gone: true };
+      if (now.type === "post" || copy.type === "post")
+        return isGone(now) ? { item: copy, gone: true } : { item: now };
+      if (isGone(now))
         return {
-          comment: { ...now, body: copy.body, postTitle: now.postTitle || copy.postTitle },
-          archived: copy.body,
+          item: {
+            type: "comment",
+            comment: {
+              ...now.comment,
+              body: copy.comment.body,
+              postTitle: now.comment.postTitle || copy.comment.postTitle,
+            },
+          },
+          archived: copy.comment.body,
           gone: true,
         };
       return {
-        comment: { ...now, postTitle: now.postTitle || copy.postTitle },
-        ...(now.body.trim() !== copy.body.trim() ? { archived: copy.body } : {}),
+        item: {
+          type: "comment",
+          comment: { ...now.comment, postTitle: now.comment.postTitle || copy.comment.postTitle },
+        },
+        ...(now.comment.body.trim() !== copy.comment.body.trim()
+          ? { archived: copy.comment.body }
+          : {}),
       };
     });
 }
 export type ArchivedResult = {
-  comment: ListingComment;
-  /** The archived text, when it differs from Reddit's (or Reddit's is gone). */
+  item: ListingItem;
+  /** A comment's archived text, when it differs from Reddit's (or Reddit's is gone). */
   archived?: string;
-  /** Reddit no longer shows the comment's text. */
+  /** Reddit no longer shows it. */
   gone?: true;
 };
