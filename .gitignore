@@ -25,3 +25,6 @@ apps/android/keystore.properties
 !releases/**/*.xpi
 # The desktop exes are too large for the repository; they go to GitHub Releases
 releases/desktop/
+
+# Cloud sync client IDs (see docs/cloud-sync-plan.md)
+cloud.config.json

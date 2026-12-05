@@ -16,7 +16,8 @@
   ],
   "optional_permissions": [
     "downloads",
-    "cookies"
+    "cookies",
+    "identity"
   ],
   "optional_host_permissions": [
     "https://i.redd.it/*",

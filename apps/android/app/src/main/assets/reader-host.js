@@ -109,6 +109,21 @@
       enable: () => call("notifications.enable"),
       disable: () => call("notifications.disable").then(() => undefined),
     }),
+    // Cloud sync's sign-in: a Custom Tab, back at the app's own address. The
+    // app sends the token requests and keeps the tokens.
+    cloud: Object.freeze({
+      kind: "app",
+      allow: async () => "granted",
+      redirectUri: () => call("cloud.redirect"),
+      signIn: (url, interactive) => call("cloud.signIn", { url, interactive }),
+      post: (url, form) => call("cloud.post", { url, form }),
+      secrets: Object.freeze({
+        get: (provider) => call("cloud.secret.get", { provider }),
+        set: (provider, value) =>
+          call("cloud.secret.set", { provider, value }).then(() => undefined),
+        remove: (provider) => call("cloud.secret.remove", { provider }).then(() => undefined),
+      }),
+    }),
     onBack: (listener) => {
       backListener = listener;
     },

@@ -83,6 +83,19 @@ private const val PREFS_KEY = "openrelay:prefs"
 
 /** The reader's list of Lemmy instances in its storage (`lemmy-instances`). */
 private const val INSTANCES_KEY = "openrelay:lemmy-instances"
+/** Cloud sync's sign-in comes back to this address (registered with each service). */
+private const val CLOUD_SCHEME = "io.github.cwtf.openrelay"
+private const val CLOUD_REDIRECT = "$CLOUD_SCHEME:/oauth"
+private val CLOUD_PROVIDERS = setOf("google", "microsoft", "dropbox", "github")
+/** The same list as CLOUD_POST_URLS in src/hosts/types.ts. */
+private val CLOUD_POST_URLS = setOf(
+    "https://oauth2.googleapis.com/token",
+    "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+    "https://api.dropboxapi.com/oauth2/token",
+    "https://github.com/login/device/code",
+    "https://github.com/login/oauth/access_token",
+)
+private val CLOUD_SIGN_IN_HOSTS = setOf("accounts.google.com", "login.microsoftonline.com", "www.dropbox.com")
 /** Listed until the list is changed, as DEFAULT_INSTANCES in src/extension/sources.ts. */
 private val DEFAULT_INSTANCES = setOf("lemmy.world")
 private val INSTANCE_HOST = Regex("^(?!-)[a-z0-9-]{1,63}(?:\\.(?!-)[a-z0-9-]{1,63})+$")
@@ -119,6 +132,10 @@ class MainActivity : ComponentActivity() {
      * the others it isn't backed up (`allowBackup="false"`).
      */
     private lateinit var accounts: JsonFileStorage
+    /** Cloud sync's tokens per storage service, as the reader wrote them; never in the reader's storage. */
+    private lateinit var cloud: JsonFileStorage
+    /** Answers the reader's `cloud.signIn` when the service sends the viewer back. */
+    private var cloudSignIn: ((String?) -> Unit)? = null
     private var pageProxy: JavaScriptReplyProxy? = null
     private var readerProxy: JavaScriptReplyProxy? = null
     private var readerShown = false
@@ -150,6 +167,7 @@ class MainActivity : ComponentActivity() {
         storage = JsonFileStorage(File(filesDir, "openrelay-storage.json"))
         offline = OfflineFiles(File(filesDir, "offline"))
         accounts = JsonFileStorage(File(filesDir, "accounts.json"))
+        cloud = JsonFileStorage(File(filesDir, "cloud.json"))
         downloads = Downloads(this) { message ->
             runOnUiThread { Toast.makeText(this, message, Toast.LENGTH_SHORT).show() }
         }
@@ -222,6 +240,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val url = intent.data ?: return
+        if (url.scheme == CLOUD_SCHEME) {
+            cloudSignIn?.invoke(url.toString())
+            cloudSignIn = null
+            return
+        }
         if (isSite(url)) redditView.loadUrl(url.toString())
     }
 
@@ -357,6 +380,20 @@ class MainActivity : ComponentActivity() {
                 }
                 return@addWebMessageListener
             }
+            if (request.optString("method").startsWith("cloud.")) {
+                val args = request.optJSONObject("args") ?: JSONObject()
+                val answer = { value: Any?, error: Exception? ->
+                    if (error != null) response.put("error", error.message ?: "Request failed")
+                    else response.put("value", value ?: JSONObject.NULL)
+                    runOnUiThread { reply.postMessage(response.toString()) }
+                }
+                try {
+                    handleCloud(request.optString("method"), args, answer)
+                } catch (error: Exception) {
+                    answer(null, error)
+                }
+                return@addWebMessageListener
+            }
             if (request.optString("method") == "notifications.enable") {
                 val answer = { granted: Boolean ->
                     if (granted) InboxNotifications.enable(this)
@@ -395,6 +432,74 @@ class MainActivity : ComponentActivity() {
         "notifications.enabled" -> InboxNotifications.enabled(this)
         "notifications.disable" -> InboxNotifications.disable(this).let { JSONObject.NULL }
         else -> throw IllegalArgumentException("Unsupported method")
+    }
+
+    // --- Cloud sync ----------------------------------------------------------
+
+    /**
+     * `ReaderHost.cloud`: the reader runs the OAuth flows; the app opens the
+     * sign-in page in a Custom Tab, takes the answer at [CLOUD_REDIRECT],
+     * sends the token requests (only to [CLOUD_POST_URLS]) and keeps the tokens.
+     */
+    private fun handleCloud(method: String, args: JSONObject, done: (Any?, Exception?) -> Unit) {
+        val provider = { args.optString("provider").also { require(it in CLOUD_PROVIDERS) { "Not a storage service" } } }
+        when (method) {
+            "cloud.redirect" -> done(CLOUD_REDIRECT, null)
+            "cloud.signIn" -> {
+                if (!args.optBoolean("interactive")) return done(null, null)
+                val url = Uri.parse(args.optString("url"))
+                require(url.scheme == "https" && url.host in CLOUD_SIGN_IN_HOSTS) { "Not a sign-in page" }
+                cloudSignIn?.invoke(null)
+                cloudSignIn = { back -> done(back, null) }
+                CustomTabsIntent.Builder().build().launchUrl(this, url)
+            }
+            "cloud.post" -> {
+                val url = args.optString("url")
+                require(url in CLOUD_POST_URLS) { "Not a sign-in address" }
+                val form = args.optJSONObject("form") ?: JSONObject()
+                network.execute {
+                    try {
+                        done(cloudPost(url, form), null)
+                    } catch (error: Exception) {
+                        done(null, error)
+                    }
+                }
+            }
+            "cloud.secret.get" -> done(cloud.getAll().optString(provider(), "").ifEmpty { null }, null)
+            "cloud.secret.set" -> {
+                val value = args.optString("value")
+                require(value.length <= 64 * 1024) { "Invalid value" }
+                cloud.set(JSONObject().put(provider(), value))
+                done(null, null)
+            }
+            "cloud.secret.remove" -> {
+                cloud.remove(JSONArray().put(provider()))
+                done(null, null)
+            }
+            else -> throw IllegalArgumentException("Unsupported method")
+        }
+    }
+
+    private fun cloudPost(url: String, form: JSONObject): JSONObject {
+        val body = form.keys().asSequence().joinToString("&") { key ->
+            "${Uri.encode(key)}=${Uri.encode(form.optString(key))}"
+        }
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 20_000
+            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            connection.outputStream.use { it.write(body.toByteArray()) }
+            val status = connection.responseCode
+            val text = (if (status < 400) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() } ?: ""
+            return JSONObject().put("status", status).put("body", text)
+        } finally {
+            connection.disconnect()
+        }
     }
 
     // --- Accounts -------------------------------------------------------------
@@ -715,6 +820,22 @@ class MainActivity : ComponentActivity() {
     private fun dp(value: Int) = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics,
     ).toInt()
+
+    /**
+     * Back from a sign-in's Custom Tab without the service sending the viewer
+     * back (closed): the sign-in ends. The redirect, when there is one,
+     * arrives first, in [onNewIntent].
+     */
+    override fun onResume() {
+        super.onResume()
+        val pending = cloudSignIn ?: return
+        redditView.postDelayed({
+            if (cloudSignIn === pending) {
+                cloudSignIn = null
+                pending(null)
+            }
+        }, 1500)
+    }
 
     override fun onDestroy() {
         network.shutdownNow()

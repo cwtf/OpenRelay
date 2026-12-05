@@ -1,4 +1,4 @@
-import { ACCOUNT_NAME, MEDIA_HOSTS, MEDIA_MAX_BYTES } from "./types.ts";
+import { ACCOUNT_NAME, CLOUD_POST_URLS, CLOUD_PROVIDERS, MEDIA_HOSTS, MEDIA_MAX_BYTES } from "./types.ts";
 import {
   ACCOUNTS_PREFIX,
   accountKey,
@@ -12,6 +12,8 @@ import {
 } from "./cookies.ts";
 import type {
   AccountSessions,
+  CloudAuth,
+  CloudProvider,
   Downloads,
   HostStorage,
   InstanceAccess,
@@ -66,6 +68,11 @@ type ChromeApi = {
     remove(details: { url: string; name: string; storeId?: string }): Promise<unknown>;
   };
   runtime?: { sendMessage(message: unknown): Promise<unknown> };
+  /** Present once the optional `identity` permission is granted (always in Firefox). */
+  identity?: {
+    getRedirectURL(path?: string): string;
+    launchWebAuthFlow(details: { url: string; interactive: boolean }): Promise<string | undefined>;
+  };
 };
 
 type ContentScript = {
@@ -314,10 +321,74 @@ function extensionAccounts(api: ChromeApi | null): AccountSessions | undefined {
   };
 }
 
+const CLOUD_PREFIX = "openrelay-cloud:";
+
+/**
+ * Cloud sync's sign-in: `identity.launchWebAuthFlow` (the optional
+ * `identity` permission) for Google, Microsoft and Dropbox, and access to
+ * github.com for GitHub's device sign-in, which allows no cross-origin
+ * requests. Tokens are kept under `CLOUD_PREFIX`, apart from the settings.
+ */
+function extensionCloud(api: ChromeApi | null): CloudAuth | undefined {
+  const permissions = api?.permissions;
+  const local = api?.storage?.local;
+  if (!permissions || !local) return undefined;
+  // Read at call time: `chrome.identity` appears once the permission is granted.
+  const identity = () => {
+    const found = chromeApi()?.identity;
+    if (!found) throw new Error("Sign-in is off");
+    return found;
+  };
+  const key = (provider: CloudProvider) => {
+    if (!CLOUD_PROVIDERS.includes(provider)) throw new Error("Not a storage service");
+    return CLOUD_PREFIX + provider;
+  };
+  return {
+    kind: "extension",
+    allow: async (provider) =>
+      (await permissions.request(
+        provider === "github"
+          ? { origins: ["https://github.com/*"] }
+          : { permissions: ["identity"] },
+      ))
+        ? "granted"
+        : "declined",
+    redirectUri: async () => identity().getRedirectURL(),
+    async signIn(url, interactive) {
+      try {
+        return (await identity().launchWebAuthFlow({ url, interactive })) ?? null;
+      } catch {
+        // Closed, or (not interactive) the service would have to ask.
+        return null;
+      }
+    },
+    async post(url, form) {
+      if (!CLOUD_POST_URLS.includes(url)) throw new Error("Not a sign-in address");
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        body: new URLSearchParams(form),
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+      });
+      return { status: response.status, body: await response.text() };
+    },
+    secrets: {
+      get: async (provider) => {
+        const value = (await local.get(key(provider)))[key(provider)];
+        return typeof value === "string" ? value : null;
+      },
+      set: (provider, value) => local.set({ [key(provider)]: value }),
+      remove: (provider) => local.remove(key(provider)),
+    },
+  };
+}
+
 function extensionHost(): ReaderHost {
   const api = chromeApi();
   const instances = extensionInstances(api);
   const accounts = extensionAccounts(api);
+  const cloud = extensionCloud(api);
   return {
     name: "extension",
     storage: extensionStorage(api),
@@ -326,5 +397,6 @@ function extensionHost(): ReaderHost {
     downloads: () => extensionDownloads(api),
     ...(instances ? { instances } : {}),
     ...(accounts ? { accounts } : {}),
+    ...(cloud ? { cloud } : {}),
   };
 }

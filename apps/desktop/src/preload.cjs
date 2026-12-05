@@ -51,6 +51,19 @@ if (location.origin === READER_ORIGIN) {
       forget: (site, name) => ipcRenderer.invoke("openrelay:accounts-forget", site, name),
       revoke: (site) => ipcRenderer.invoke("openrelay:accounts-revoke", site),
     },
+    // Cloud sync's sign-in: the system browser and a local port (main.js).
+    cloud: {
+      kind: "loopback",
+      allow: async () => "granted",
+      redirectUri: () => ipcRenderer.invoke("openrelay:cloud-redirect"),
+      signIn: (url, interactive) => ipcRenderer.invoke("openrelay:cloud-sign-in", url, interactive),
+      post: (url, form) => ipcRenderer.invoke("openrelay:cloud-post", url, form),
+      secrets: {
+        get: (provider) => ipcRenderer.invoke("openrelay:cloud-secret-get", provider),
+        set: (provider, value) => ipcRenderer.invoke("openrelay:cloud-secret-set", provider, value),
+        remove: (provider) => ipcRenderer.invoke("openrelay:cloud-secret-remove", provider),
+      },
+    },
     downloads: async () => ({
       save: (file) =>
         "url" in file

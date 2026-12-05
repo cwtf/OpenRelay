@@ -41,6 +41,8 @@ import { OfflineScreen } from "../screens/OfflineScreen";
 import { SavedMediaScreen } from "../screens/SavedMediaScreen";
 import { SavedTextScreen } from "../screens/SavedTextScreen";
 import { MutedScreen, MutedTextScreen } from "../screens/MutedScreen";
+import { SyncGitHubScreen, SyncScreen } from "../screens/SyncScreen";
+import { syncOnOpen } from "../lib/cloudSync";
 import {
   ComposeScreen,
   FriendsScreen,
@@ -95,6 +97,8 @@ type Route =
   | { kind: "saved-media-text" }
   | { kind: "muted" }
   | { kind: "muted-text" }
+  | { kind: "sync" }
+  | { kind: "sync-github" }
   | { kind: "submit"; sub?: string | undefined; post?: "self" | "link" | undefined }
   | { kind: "compose"; to?: string | undefined; subject?: string | undefined };
 type Entry = {
@@ -708,6 +712,8 @@ const Reader = ({ init }: { init: InitResponse }) => {
       openSavedMediaText: () => push({ kind: "saved-media-text" }),
       openMuted: () => push({ kind: "muted" }),
       openMutedText: () => push({ kind: "muted-text" }),
+      openSync: () => push({ kind: "sync" }),
+      openSyncGitHub: () => push({ kind: "sync-github" }),
       openSubmit: (sub, post) => push({ kind: "submit", sub, post }),
       openCompose: (draft) => push({ kind: "compose", ...draft }),
       openMedia: (spec) => setViewer(spec),
@@ -730,6 +736,16 @@ const Reader = ({ init }: { init: InitResponse }) => {
       openSheet,
     ],
   );
+
+  // Settings' "Sync when OpenRelay opens": once, quietly unless something changed.
+  useEffect(() => {
+    if (offlineMode) return;
+    void syncOnOpen()
+      .then((outcome) => {
+        if (outcome?.kind === "done" && outcome.changes) toast(`Synced · ${outcome.summary}`);
+      })
+      .catch(() => undefined);
+  }, []);
 
   // Give a deep-linked first screen a history entry so back returns to the feed.
   useEffect(() => {
@@ -846,6 +862,10 @@ const Reader = ({ init }: { init: InitResponse }) => {
                 <MutedScreen />
               ) : entry.route.kind === "muted-text" ? (
                 <MutedTextScreen />
+              ) : entry.route.kind === "sync" ? (
+                <SyncScreen />
+              ) : entry.route.kind === "sync-github" ? (
+                <SyncGitHubScreen />
               ) : entry.route.kind === "submit" ? (
                 <SubmitScreen sub={entry.route.sub} kind={entry.route.post} />
               ) : (

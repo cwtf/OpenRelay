@@ -16,6 +16,7 @@ import {
 import { readPosts } from "../lib/storage";
 import { site } from "../lib/api";
 import { useMutedCommunities } from "../lib/muted";
+import { SERVICE, cloudServices, lastSynced, useCloudSync } from "../lib/cloudSync";
 import { Icon, type IconName } from "./Icon";
 import { Sheet, SheetItem } from "./Sheet";
 
@@ -249,6 +250,7 @@ const ClearReadSheet = ({ onClosed }: { onClosed: () => void }) => (
 export const SettingsSheet = ({ onClosed }: { onClosed: () => void }) => {
   const { prefs, update } = usePrefs();
   const muted = useMutedCommunities();
+  const sync = useCloudSync();
   useSyncExternalStore(readPosts.subscribe, readPosts.getVersion);
   const readCount = readPosts.size;
   const set =
@@ -371,6 +373,32 @@ export const SettingsSheet = ({ onClosed }: { onClosed: () => void }) => {
               </span>
             </span>
           </button>
+
+          {cloudServices().length ? (
+            <>
+              <div className="sheet-section">Sync</div>
+              <button
+                type="button"
+                className="sheet-item"
+                data-ripple
+                onClick={() => {
+                  close();
+                  nav.openSync();
+                }}
+              >
+                <Icon name="cloudSync" />
+                <span className="label">
+                  Sync across devices
+                  <span className="hint">
+                    {sync.provider
+                      ? `${SERVICE[sync.provider].name} · ${lastSynced(sync.lastSyncedAt)}`
+                      : "Not connected. Keep muted communities and saved GIFs the same everywhere"}
+                  </span>
+                </span>
+                <Icon name="chevronRight" size={20} />
+              </button>
+            </>
+          ) : null}
 
           <div className="sheet-section">Single or dual pane</div>
           <label className="setting">

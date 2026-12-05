@@ -125,6 +125,61 @@ export type InboxNotifications = {
   disable(): Promise<void>;
 };
 
+/** Storage services muted communities and saved media can be synced through. */
+export type CloudProvider = "google" | "microsoft" | "dropbox" | "github";
+export const CLOUD_PROVIDERS: readonly CloudProvider[] = ["google", "microsoft", "dropbox", "github"];
+
+/**
+ * The only addresses `CloudAuth.post` sends to: the services' token
+ * endpoints, and GitHub's device sign-in (which allows no cross-origin
+ * requests). The wrapper apps keep the same list.
+ */
+export const CLOUD_POST_URLS: readonly string[] = [
+  "https://oauth2.googleapis.com/token",
+  "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+  "https://api.dropboxapi.com/oauth2/token",
+  "https://github.com/login/device/code",
+  "https://github.com/login/oauth/access_token",
+];
+
+/**
+ * Signing in to a storage service for cloud sync. The reader runs the OAuth
+ * flows (`lib/cloudAuth.ts`); the host opens the sign-in page, sends the
+ * requests the reader can't, and keeps each service's tokens. Tokens are
+ * never put in `HostStorage`.
+ */
+export type CloudAuth = {
+  /**
+   * How sign-in comes back, which picks the service's client:
+   * `extension` (`identity.launchWebAuthFlow`), `loopback` (a local port,
+   * the desktop app) or `app` (the Android app's own address).
+   */
+  kind: "extension" | "loopback" | "app";
+  /**
+   * Asks for what signing in to `provider` needs (the extension's `identity`
+   * permission, and access to github.com). Call it straight from the click
+   * handler: the browser's prompt needs the user gesture.
+   */
+  allow(provider: CloudProvider): Promise<"granted" | "declined">;
+  /** Where the service sends the viewer back to. */
+  redirectUri(): Promise<string>;
+  /**
+   * Opens the service's sign-in page at `url` and resolves with the address
+   * it sent the viewer back to (starting with `redirectUri()`), or null if
+   * the viewer closed it. `interactive: false` must not show anything: it
+   * resolves null when the service would need to ask.
+   */
+  signIn(url: string, interactive: boolean): Promise<string | null>;
+  /** POSTs a form to one of `CLOUD_POST_URLS`; anything else is refused. */
+  post(url: string, form: Record<string, string>): Promise<{ status: number; body: string }>;
+  /** Each service's tokens, as the reader wrote them (JSON text). */
+  secrets: {
+    get(provider: CloudProvider): Promise<string | null>;
+    set(provider: CloudProvider, value: string): Promise<void>;
+    remove(provider: CloudProvider): Promise<void>;
+  };
+};
+
 /**
  * A message channel between the reader and the Reddit page, for a host that
  * shows the reader outside the page (see `PageHost.readerView`). It carries the
@@ -192,6 +247,8 @@ export type ReaderHost = {
   inAppLinks?: boolean;
   /** Absent when the host can't notify; Settings then leaves the option out. */
   notifications?: InboxNotifications;
+  /** Absent when the host can't sign in to storage services; Settings then has no Sync. */
+  cloud?: CloudAuth;
   /**
    * The host's own back control (Android's back gesture), for a host whose
    * back doesn't reach the reader's history. The listener returns whether the

@@ -66,6 +66,9 @@ export type Nav = {
   /** Muted communities (Settings), and the list as plain text. */
   openMuted: () => void;
   openMutedText: () => void;
+  /** Settings → Sync across devices, and connecting GitHub from it. */
+  openSync: () => void;
+  openSyncGitHub: () => void;
   openSubmit: (sub?: string, kind?: "self" | "link") => void;
   openCompose: (draft?: { to?: string; subject?: string }) => void;
   back: () => void;

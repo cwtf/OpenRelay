@@ -8,12 +8,14 @@ import {
   ipcMain,
   net,
   protocol,
+  safeStorage,
   session,
   shell,
   WebContentsView,
   webContents,
 } from "electron";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { basename, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -373,6 +375,137 @@ const MEDIA_HOSTS = new Set([
   "b.thumbs.redditmedia.com",
 ]);
 const MEDIA_MAX_BYTES = 10 * 1024 * 1024;
+// Cloud sync's sign-in (CloudAuth in src/hosts/types.ts). The reader runs
+// the OAuth flows; this opens the sign-in page in the system browser, takes
+// the answer on a local port, sends the token requests (without the reader's
+// origin, which the services would refuse), and keeps the tokens encrypted.
+const CLOUD_PORT = 53682;
+const CLOUD_REDIRECT = `http://127.0.0.1:${CLOUD_PORT}/`;
+const CLOUD_PROVIDERS = new Set(["google", "microsoft", "dropbox", "github"]);
+// The same list as CLOUD_POST_URLS in src/hosts/types.ts.
+const CLOUD_POST_URLS = new Set([
+  "https://oauth2.googleapis.com/token",
+  "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+  "https://api.dropboxapi.com/oauth2/token",
+  "https://github.com/login/device/code",
+  "https://github.com/login/oauth/access_token",
+]);
+const CLOUD_SIGN_IN_HOSTS = new Set([
+  "accounts.google.com",
+  "login.microsoftonline.com",
+  "www.dropbox.com",
+]);
+const cloudPath = () => join(app.getPath("userData"), "openrelay-cloud.json");
+let cloudSignIn = null;
+
+const cloudProvider = (provider) => {
+  if (!CLOUD_PROVIDERS.has(provider)) throw new Error("Not a storage service");
+  return provider;
+};
+const loadCloud = () =>
+  readFile(cloudPath(), "utf8")
+    .then((text) => JSON.parse(text))
+    .catch(() => ({}));
+const saveCloud = async (data) => {
+  const temp = cloudPath() + ".tmp";
+  await writeFile(temp, JSON.stringify(data));
+  await rename(temp, cloudPath());
+};
+
+ipcMain.handle("openrelay:cloud-redirect", (event) => {
+  readerFrame(event);
+  return CLOUD_REDIRECT;
+});
+
+// Waits for the service to send the browser back to the local port, for up to
+// five minutes. Only one sign-in at a time; a new one ends the last.
+ipcMain.handle("openrelay:cloud-sign-in", async (event, value, interactive) => {
+  readerFrame(event);
+  if (!interactive) return null;
+  const url = new URL(value);
+  if (url.protocol !== "https:" || !CLOUD_SIGN_IN_HOSTS.has(url.hostname))
+    throw new Error("Not a sign-in page");
+  cloudSignIn?.();
+  return new Promise((resolveSignIn, reject) => {
+    let done = false;
+    const server = createServer((request, response) => {
+      const back = new URL(request.url ?? "/", CLOUD_REDIRECT);
+      if (back.pathname !== "/" || (!back.searchParams.has("code") && !back.searchParams.has("error"))) {
+        response.writeHead(404).end();
+        return;
+      }
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      response.end(
+        "<!doctype html><meta charset=utf-8><title>OpenRelay</title>" +
+          "<p style=\"font:16px system-ui;margin:40px\">Signed in. You can close this tab and go back to OpenRelay.</p>",
+      );
+      finish(back.href);
+    });
+    const timer = setTimeout(() => finish(null), 5 * 60_000);
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      server.close();
+      cloudSignIn = null;
+      resolveSignIn(result);
+    };
+    cloudSignIn = () => finish(null);
+    server.once("error", (error) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      cloudSignIn = null;
+      reject(error);
+    });
+    server.listen(CLOUD_PORT, "127.0.0.1", () => void shell.openExternal(url.href));
+  });
+});
+
+ipcMain.handle("openrelay:cloud-post", async (event, url, form) => {
+  readerFrame(event);
+  if (!CLOUD_POST_URLS.has(url)) throw new Error("Not a sign-in address");
+  const body = new URLSearchParams();
+  for (const [key, value] of Object.entries(form ?? {}))
+    if (typeof value === "string") body.set(key, value);
+  const response = await net.fetch(url, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+    body: body.toString(),
+    credentials: "omit",
+  });
+  return { status: response.status, body: await response.text() };
+});
+
+// Encrypted with the system's keychain when it has one.
+ipcMain.handle("openrelay:cloud-secret-get", async (event, provider) => {
+  readerFrame(event);
+  const saved = (await loadCloud())[cloudProvider(provider)];
+  if (typeof saved !== "string") return null;
+  try {
+    return saved.startsWith("enc:")
+      ? safeStorage.decryptString(Buffer.from(saved.slice(4), "base64"))
+      : saved.slice(saved.indexOf(":") + 1);
+  } catch {
+    return null;
+  }
+});
+ipcMain.handle("openrelay:cloud-secret-set", async (event, provider, value) => {
+  readerFrame(event);
+  if (typeof value !== "string" || value.length > 64 * 1024) throw new Error("Invalid value");
+  const data = await loadCloud();
+  data[cloudProvider(provider)] = safeStorage.isEncryptionAvailable()
+    ? "enc:" + safeStorage.encryptString(value).toString("base64")
+    : "raw:" + value;
+  await saveCloud(data);
+});
+ipcMain.handle("openrelay:cloud-secret-remove", async (event, provider) => {
+  readerFrame(event);
+  const data = await loadCloud();
+  delete data[cloudProvider(provider)];
+  await saveCloud(data);
+});
+
 ipcMain.handle("openrelay:media-fetch", async (event, value) => {
   readerFrame(event);
   const url = new URL(String(value));

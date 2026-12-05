@@ -5,12 +5,34 @@ const root = resolve(import.meta.dirname, "..");
 const manifest = JSON.parse(
   await readFile(resolve(root, "public/manifest.json"), "utf8"),
 );
+// Cloud sync's client IDs (docs/cloud-sync-plan.md): from the untracked
+// cloud.config.json, or OPENRELAY_<SERVICE>_* environment variables. A service
+// without one isn't offered; GitHub always takes a pasted token.
+const cloudFile = await readFile(resolve(root, "cloud.config.json"), "utf8").then(
+  (text) => JSON.parse(text),
+  () => ({}),
+);
+const env = (name) => process.env[`OPENRELAY_${name}`] || undefined;
+const cloud = {
+  google: {
+    web: env("GOOGLE_WEB_CLIENT") ?? cloudFile.google?.web,
+    desktop: env("GOOGLE_DESKTOP_CLIENT") ?? cloudFile.google?.desktop,
+    desktopSecret: env("GOOGLE_DESKTOP_SECRET") ?? cloudFile.google?.desktopSecret,
+    android: env("GOOGLE_ANDROID_CLIENT") ?? cloudFile.google?.android,
+  },
+  microsoft: { id: env("MICROSOFT_CLIENT") ?? cloudFile.microsoft?.id },
+  dropbox: { id: env("DROPBOX_CLIENT") ?? cloudFile.dropbox?.id },
+  github: { id: env("GITHUB_CLIENT") ?? cloudFile.github?.id },
+};
 await build({
   configFile: false,
   root: resolve(root, "src/client"),
   base: "./",
   // Settings' "Check for updates" compares this with GitHub's latest release.
-  define: { __OPENRELAY_VERSION__: JSON.stringify(manifest.version) },
+  define: {
+    __OPENRELAY_VERSION__: JSON.stringify(manifest.version),
+    __OPENRELAY_CLOUD__: JSON.stringify(cloud),
+  },
   build: {
     outDir: resolve(root, "dist"),
     emptyOutDir: true,
@@ -49,8 +71,12 @@ await rm(resolve(root, "dist-firefox"), { recursive: true, force: true });
 await cp(resolve(root, "dist"), resolve(root, "dist-firefox"), {
   recursive: true,
 });
+// Firefox may not grant `identity` (cloud sync's sign-in) as an optional
+// permission, so it's asked for at install, where it shows no warning.
 const firefox = {
   ...manifest,
+  permissions: [...manifest.permissions, "identity"],
+  optional_permissions: manifest.optional_permissions.filter((name) => name !== "identity"),
   background: { scripts: ["background.js"] },
   browser_specific_settings: {
     gecko: {

@@ -138,6 +138,10 @@ export const writeJson = (key: string, value: unknown): void => {
   schedule(key);
 };
 
+/** Every stored key that is `key` or `key@<site>` (see `siteKey`). */
+export const siteKeys = (key: string): string[] =>
+  [...memory.keys()].filter((name) => name === key || name.startsWith(`${key}@`));
+
 export const removeKey = (key: string): void => {
   memory.delete(key);
   schedule(key);

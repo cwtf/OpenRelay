@@ -5026,3 +5026,281 @@ button.appbar-title {
   background-color: var(--primary-soft);
   color: var(--text);
 }
+
+/* Settings → Sync across devices (screens/SyncScreen.tsx). */
+.sync-screen {
+  padding-bottom: 24px;
+}
+
+.sync-screen .sheet-text {
+  margin-top: 14px;
+}
+
+.sync-screen code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+.sync-what {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 20px 6px;
+}
+
+.sync-what > div,
+.sync-service,
+.sync-card-head,
+.sync-repo {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.sync-what > div {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-size: 14px;
+}
+
+.sync-what .icon {
+  color: var(--text-2);
+}
+
+.sync-what .label,
+.sync-service .label,
+.sync-card-head .label,
+.sync-repo .label {
+  flex: 1;
+  min-width: 0;
+}
+
+.sync-what small,
+.sync-service small,
+.sync-card-head small,
+.sync-repo small {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.sync-services {
+  border-top: 1px solid var(--divider);
+  margin-bottom: 16px;
+}
+
+.sync-service {
+  width: 100%;
+  min-height: 64px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--divider);
+  font-size: 15px;
+  color: var(--text);
+  text-align: left;
+}
+
+.sync-service:disabled {
+  opacity: 0.6;
+}
+
+.sync-service > .icon {
+  color: var(--text-3);
+}
+
+.sync-glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: hsl(var(--hue) 55% 92%);
+  color: hsl(var(--hue) 60% 28%);
+}
+
+:root[data-theme='dark'] .sync-glyph,
+:root[data-theme='black'] .sync-glyph {
+  background: hsl(var(--hue) 30% 20%);
+  color: hsl(var(--hue) 70% 78%);
+}
+
+.sync-glyph.is-github {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.sync-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 16px 16px 4px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--surface-2);
+}
+
+.sync-card-head .label {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.sync-card-head small {
+  font-weight: 400;
+}
+
+.sync-result {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.sync-result .icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--mod);
+}
+
+.sync-result b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.sync-result.is-error,
+.sync-result.is-error .icon {
+  color: var(--warn);
+}
+
+.sheet-item.is-danger,
+.sheet-item.is-danger .icon {
+  color: var(--admin);
+}
+
+.sync-counts {
+  display: flex;
+  gap: 8px;
+  margin: 0 20px 8px;
+}
+
+.sync-counts > div {
+  flex: 1;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.sync-counts b {
+  display: block;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.sync-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 20px 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sync-step .num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sync-step .num.is-done {
+  background: var(--primary-soft);
+  color: var(--on-primary-soft);
+}
+
+.sync-row-actions {
+  padding: 0 20px 4px;
+}
+
+.sync-field {
+  margin: 4px 16px 8px;
+}
+
+.sync-code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 20px 0;
+  padding: 18px 14px;
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.sync-code .code {
+  font-family: var(--mono);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+
+.sync-code small {
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.sync-repos {
+  border-top: 1px solid var(--divider);
+  margin-bottom: 10px;
+}
+
+.sync-repo {
+  min-height: 56px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--divider);
+  font-size: 15px;
+}
+
+.sync-repo.is-selected {
+  background: var(--primary-soft);
+  color: var(--on-primary-soft);
+}
+
+.sync-repo input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.sync-pill {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.sync-pill.is-public {
+  color: var(--warn);
+}
+
+.sync-screen .link-btn {
+  color: var(--link);
+  font-weight: 600;
+}
