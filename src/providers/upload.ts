@@ -16,6 +16,9 @@ const EXTENSIONS: Record<string, string> = {
 export const IMAGE_TYPES = Object.keys(EXTENSIONS);
 /** Reddit's limit for images; Lemmy instances set their own, usually lower. */
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+/** How many images a gallery post takes (Reddit's limits). */
+export const GALLERY_MIN = 2;
+export const GALLERY_MAX = 20;
 /** How long the page gets to upload one (the bridge's usual wait is 22 s). */
 export const UPLOAD_TIMEOUT = 90000;
 

@@ -155,6 +155,141 @@ test("runs allow-listed actions with only their own parameters", async () => {
   });
 });
 
+const S3 = "https://reddit-uploaded-media.s3-accelerate.amazonaws.com/media123";
+
+/** Signed in as `me`; `/api/submit` answers `submitted`, the account's posts are `posts`. */
+const posting = (submitted: unknown, posts: unknown[] = []) =>
+  fakeReddit((url) =>
+    url.pathname === "/api/me.json"
+      ? json({ data: { modhash: "abc123modhash", id: "me42", name: "me" } })
+      : url.pathname === "/api/submit" || url.pathname === "/api/submit_gallery_post.json"
+        ? json(submitted)
+        : url.pathname === "/user/me/submitted.json"
+          ? json({ data: { children: posts.map((data) => ({ kind: "t3", data })) } })
+          : json({}),
+  );
+
+test("submits an uploaded image as an image post and finds the post Reddit made", async () => {
+  resetWrites();
+  const now = Date.now() / 1000;
+  const { calls, fetchFn } = posting(
+    { json: { errors: [], data: { websocket_url: "wss://ws.example/x", user_submitted_page: "/user/me/submitted/" } } },
+    [
+      { name: "t3_older", subreddit: "test", title: "Cat", created_utc: now - 3600 },
+      { name: "t3_other", subreddit: "pics", title: "Cat", created_utc: now },
+      { name: "t3_img1", subreddit: "Test", title: "Cat", created_utc: now },
+    ],
+  );
+  const waits: number[] = [];
+  const created = await apiAction(
+    fetchFn,
+    origin,
+    "submit",
+    { sr: "test", kind: "image", title: "Cat", url: S3, text: "ignored" },
+    async (ms) => void waits.push(ms),
+  );
+  assert.deepEqual(created, { id: "t3_img1" });
+  assert.deepEqual(sent(calls[1]!), {
+    sr: "test",
+    kind: "image",
+    title: "Cat",
+    url: S3,
+    sendreplies: "true",
+    nsfw: "false",
+    spoiler: "false",
+    resubmit: "false",
+    uh: "abc123modhash",
+    api_type: "json",
+  });
+  const listing = new URL(calls[2]!.url);
+  assert.equal(listing.pathname, "/user/me/submitted.json");
+  assert.equal(listing.searchParams.get("sort"), "new");
+  assert.deepEqual(waits, []);
+});
+
+test("looks again for an image post Reddit hasn't listed yet, then gives up quietly", async () => {
+  resetWrites();
+  const { calls, fetchFn } = posting({ json: { errors: [], data: {} } });
+  const waits: number[] = [];
+  const created = await apiAction(
+    fetchFn,
+    origin,
+    "submit",
+    { sr: "test", kind: "image", title: "Cat", url: S3 },
+    async (ms) => void waits.push(ms),
+  );
+  assert.deepEqual(created, {});
+  assert.deepEqual(waits, [2000, 3000, 5000]);
+  assert.equal(calls.filter((call) => call.url.includes("/submitted.json")).length, 4);
+});
+
+test("sends a text post with uploaded images as richtext", async () => {
+  resetWrites();
+  const { calls, fetchFn } = posting({ json: { errors: [], data: { name: "t3_rich1" } } });
+  const created = await apiAction(fetchFn, origin, "submit", {
+    sr: "test",
+    kind: "self",
+    title: "Look",
+    text: "Before\n\n![img](media123)\n\nAfter",
+  });
+  assert.deepEqual(created, { id: "t3_rich1" });
+  const body = sent(calls[1]!);
+  assert.equal(body.text, undefined);
+  assert.equal(body.kind, "self");
+  assert.deepEqual(JSON.parse(body.richtext_json!), {
+    document: [
+      { e: "par", c: [{ e: "text", t: "Before" }] },
+      { e: "img", id: "media123" },
+      { e: "par", c: [{ e: "text", t: "After" }] },
+    ],
+  });
+});
+
+test("submits a gallery as JSON with each image's media ID and caption", async () => {
+  resetWrites();
+  const { calls, fetchFn } = posting({
+    json: { errors: [], data: { id: "t3_gal1", url: "https://www.reddit.com/gallery/gal1" } },
+  });
+  const created = await apiAction(fetchFn, origin, "submit_gallery", {
+    sr: "test",
+    title: "Trip",
+    items: [{ id: "a1", caption: "Day one", extra: "x" }, { id: "b2" }],
+    nsfw: true,
+    sendreplies: false,
+  });
+  assert.deepEqual(created, { id: "t3_gal1", url: "https://www.reddit.com/gallery/gal1" });
+  const call = calls[1]!;
+  assert.equal(call.url, "https://www.reddit.com/api/submit_gallery_post.json");
+  const headers = call.init?.headers as Record<string, string>;
+  assert.equal(headers["Content-Type"], "application/json");
+  assert.equal(headers["X-Modhash"], "abc123modhash");
+  assert.deepEqual(JSON.parse(String(call.init?.body)), {
+    sr: "test",
+    title: "Trip",
+    items: [
+      { media_id: "a1", caption: "Day one", outbound_url: "" },
+      { media_id: "b2", caption: "", outbound_url: "" },
+    ],
+    sendreplies: false,
+    nsfw: true,
+    spoiler: false,
+    show_error_list: true,
+    validate_on_submit: true,
+    api_type: "json",
+  });
+});
+
+test("reports a gallery refused with Reddit's JSON error objects", async () => {
+  resetWrites();
+  const { fetchFn } = posting({
+    json: { errors: [{ error: "NO_GALLERIES", message: "This community doesn't allow galleries." }] },
+  });
+  await assert.rejects(
+    apiAction(fetchFn, origin, "submit_gallery", { sr: "test", title: "x", items: [{ id: "a1" }, { id: "b2" }] }),
+    /doesn't allow galleries/,
+  );
+});
+
 test("rejects unknown actions and invalid parameters before any request", async () => {
   resetWrites();
   const { calls, fetchFn } = signedIn();
@@ -178,6 +313,15 @@ test("rejects unknown actions and invalid parameters before any request", async 
     ["subscribe", { action: "join", sr: "test" }],
     ["subscribe", { action: "sub", sr: "a/b" }],
     ["compose", { to: "/r/a/b", subject: "s", text: "t" }],
+    ["submit", { sr: "test", kind: "video", title: "x", url: "https://example.com/a.mp4" }],
+    ["submit", { sr: "test", kind: "image", title: "x", url: "https://example.com/a.png" }],
+    ["submit", { sr: "test", kind: "image", title: "x", url: "http://reddit-uploaded-media.s3-accelerate.amazonaws.com/a" }],
+    ["submit", { sr: "test", kind: "image", title: "x", url: "https://reddit-uploaded-media.s3-accelerate.amazonaws.com/" }],
+    ["submit_gallery", { sr: "test", title: "x", items: [{ id: "a1" }] }],
+    ["submit_gallery", { sr: "test", title: "x", items: Array.from({ length: 21 }, () => ({ id: "a1" })) }],
+    ["submit_gallery", { sr: "test", title: "x", items: [{ id: "a1" }, { id: "../x" }] }],
+    ["submit_gallery", { sr: "test", title: "x", items: [{ id: "a1" }, { id: "b2", caption: "c".repeat(181) }] }],
+    ["submit_gallery", { sr: "test", title: "x", items: "a1,b2" }],
   ] as const)
     await assert.rejects(apiAction(fetchFn, origin, name, args), /Invalid request/, name);
   assert.equal(calls.length, 0);
@@ -475,7 +619,10 @@ test("uploads an image through new Reddit's lease to its S3 bucket without crede
       ? json(lease("https://reddit-uploaded-media.s3-accelerate.amazonaws.com/"))
       : new Response("", { status: 201 }),
   );
-  assert.deepEqual(await apiUpload(fetchFn, origin, IMAGE, CSRF), { id: "media123" });
+  assert.deepEqual(await apiUpload(fetchFn, origin, IMAGE, CSRF), {
+    id: "media123",
+    url: "https://reddit-uploaded-media.s3-accelerate.amazonaws.com/media123",
+  });
   // No modhash: the lease is a same-origin GraphQL call with the CSRF token.
   const leased = calls[0]!;
   assert.equal(leased.url, "https://www.reddit.com/svc/shreddit/graphql");

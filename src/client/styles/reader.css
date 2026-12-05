@@ -3601,6 +3601,75 @@ button.appbar-title {
   margin: 0;
 }
 
+.compose-form .sub-hint {
+  margin: 0;
+}
+
+/* The new-post composer's images: square tiles, the last one adds more. */
+.post-images {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+
+.post-image {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.post-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.post-image-state {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 4px;
+  background: rgb(0 0 0 / 0.45);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.post-image-state.is-failed {
+  background: rgb(160 20 20 / 0.6);
+}
+
+.post-image-add {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 2px dashed var(--outline);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.post-image-add:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.post-body-tools {
+  display: flex;
+  margin-top: -4px;
+}
+
 .field-row {
   display: flex;
   align-items: center;

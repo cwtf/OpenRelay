@@ -106,6 +106,42 @@ test("saves, deletes, subscribes and posts with Lemmy's IDs", async () => {
   assert.deepEqual(posted, { id: `t3_555_${TAG}` });
 });
 
+test("posts an image uploaded to the instance as an image post", async () => {
+  const { fetchFn, sent } = fakeFetch({
+    "/api/v3/community": { community_view: { community: { id: 9 } } },
+    "/api/v3/post": { post_view: { post: { id: 556 } } },
+  });
+  const posted = await lemmyAction(fetchFn, ORIGIN, TOKEN, "submit", {
+    sr: "pics",
+    kind: "image",
+    title: "Cat",
+    url: `${ORIGIN}/pictrs/image/abc-123.png`,
+  });
+  assert.deepEqual(sent.at(-1)?.body, {
+    name: "Cat",
+    community_id: 9,
+    url: `${ORIGIN}/pictrs/image/abc-123.png`,
+    nsfw: false,
+  });
+  assert.deepEqual(posted, { id: `t3_556_${TAG}` });
+});
+
+test("refuses an image post whose image isn't on this instance", async () => {
+  const { fetchFn, sent } = fakeFetch({});
+  for (const url of [
+    "https://lemmy.ml/pictrs/image/abc.png",
+    `${ORIGIN}/api/v3/post`,
+    `${ORIGIN}/pictrs/image/../x.png`,
+    "javascript:alert(1)",
+  ])
+    await assert.rejects(
+      lemmyAction(fetchFn, ORIGIN, TOKEN, "submit", { sr: "pics", kind: "image", title: "x", url }),
+      /Invalid request/,
+      url,
+    );
+  assert.equal(sent.length, 0);
+});
+
 test("refuses unknown or invalid writes before sending anything", async () => {
   const { fetchFn, sent } = fakeFetch({});
   await assert.rejects(lemmyAction(fetchFn, ORIGIN, TOKEN, "approve", { id: `t3_1_${TAG}` }), /can't do that on Lemmy/);

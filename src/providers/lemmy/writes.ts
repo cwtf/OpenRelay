@@ -105,6 +105,18 @@ const community = (value: unknown): string =>
 
 type Args = Record<string, unknown>;
 type Result = { id?: string; url?: string; comment?: CommentNode };
+/** An image on this instance's image server, as `lemmyUpload` returns it. */
+const pictrsUrl = (value: unknown, origin: string): string => {
+  try {
+    const url = new URL(String(value));
+    if (url.origin === new URL(origin).origin && /^\/pictrs\/image\/[\w-]+\.[a-z0-9]{2,5}$/i.test(url.pathname))
+      return url.href;
+  } catch {
+    // Refused below.
+  }
+  return fail();
+};
+
 const pending = new Set<string>();
 
 /** A vote on a post or comment: 1, -1, or 0 to take it back. */
@@ -276,8 +288,11 @@ export async function lemmyAction(
       return {};
     }
     case "submit": {
-      const kind = a.kind === "link" ? "link" : a.kind === "self" ? "self" : fail();
-      const url = kind === "link" ? safeUrl(a.url) || fail() : "";
+      const kind =
+        a.kind === "link" || a.kind === "self" || a.kind === "image" ? a.kind : fail();
+      // An image post links the image this tab uploaded to the instance.
+      const url =
+        kind === "link" ? safeUrl(a.url) || fail() : kind === "image" ? pictrsUrl(a.url, origin) : "";
       const title = text(a.title, 200);
       const body = kind === "self" ? text(a.text ?? "", 40000, false) : "";
       const id = await communityId(community(a.sr));

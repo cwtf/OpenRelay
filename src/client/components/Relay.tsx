@@ -8,6 +8,7 @@ import {
   useEffect,
   useRef,
   type ReactElement,
+  type Ref,
   type ReactNode,
 } from "react";
 import { exitToSite, offlineMode } from "../../extension/bridge";
@@ -267,6 +268,7 @@ export const Field = ({
   autoFocus,
   type = "text",
   prefix,
+  inputRef,
 }: {
   icon?: IconName;
   label: string;
@@ -277,6 +279,8 @@ export const Field = ({
   autoFocus?: boolean;
   type?: "text" | "url";
   prefix?: string;
+  /** The multiline field's textarea, to insert at its cursor. */
+  inputRef?: Ref<HTMLTextAreaElement>;
 }) => (
   <label className={`field${multiline ? " is-multiline" : ""}`}>
     {icon ? <Icon name={icon} size={20} /> : null}
@@ -286,6 +290,7 @@ export const Field = ({
         {prefix ? <span className="field-prefix">{prefix}</span> : null}
         {multiline ? (
           <textarea
+            ref={inputRef}
             value={value}
             maxLength={max}
             autoFocus={autoFocus}

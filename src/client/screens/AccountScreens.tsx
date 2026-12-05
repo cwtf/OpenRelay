@@ -2,9 +2,11 @@
 // Relay's listing_fragment_profile / _messages / _moderator, friendslist,
 // submit_text / submit_link and newmessage layouts.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { GALLERY_MAX, GALLERY_MIN, IMAGE_TYPES } from "../../providers/upload";
 import type {
   Friend,
+  PostTypes,
   InboxItem,
   ListingItem,
   ModInfo,
@@ -21,6 +23,7 @@ import {
   ReaderMarkdown,
 } from "../components/ListingCards";
 import { PostCard } from "../components/PostCard";
+import { PostImageGrid, usePostImages } from "../components/PostImages";
 import { ReplySheet } from "../components/ReplySheet";
 import {
   ActionStrip,
@@ -36,6 +39,7 @@ import {
 import { Sheet } from "../components/Sheet";
 import { ensureAccount, useAccount } from "../lib/account";
 import {
+  fetchAbout,
   fetchFriends,
   fetchInbox,
   fetchModListing,
@@ -44,6 +48,7 @@ import {
   fetchUserAbout,
   fetchUserListing,
   runAction,
+  uploadImage,
   type InboxSection,
   type ModFilter,
   type ModSection,
@@ -774,6 +779,49 @@ const OptionsSheet = ({
   );
 };
 
+type PostKind = "self" | "link" | "image";
+
+/** Each community's post types, once asked for (undefined: unknown). */
+const postTypesOf = new Map<string, Promise<PostTypes | undefined>>();
+
+/**
+ * Which posts `community` takes, by its about page, asked for once the name
+ * has stopped changing; undefined while loading and when unknown.
+ */
+const usePostTypes = (community: string): PostTypes | undefined => {
+  const [types, setTypes] = useState<PostTypes | undefined>();
+  useEffect(() => {
+    setTypes(undefined);
+    if (!site.validCommunityName(community)) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      const key = community.toLowerCase();
+      let request = postTypesOf.get(key);
+      if (!request) {
+        request = fetchAbout(community).then(
+          ({ about }) => about.postTypes,
+          () => undefined,
+        );
+        postTypesOf.set(key, request);
+      }
+      void request.then((value) => live && setTypes(value));
+    }, 400);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [community]);
+  return types;
+};
+
+const POST_KINDS = [
+  { value: "self", label: "Text", icon: "text", subtitle: "Text post" },
+  { value: "link", label: "Link", icon: "link", subtitle: "Link post" },
+  { value: "image", label: "Image", icon: "image", subtitle: "Image post" },
+] as const;
+
+const BODY_MAX = 40000;
+
 export const SubmitScreen = ({
   sub,
   kind: initialKind = "self",
@@ -782,7 +830,7 @@ export const SubmitScreen = ({
   kind?: "self" | "link" | undefined;
 }) => {
   const nav = useNav();
-  const [kind, setKind] = useState<"self" | "link">(initialKind);
+  const [kind, setKind] = useState<PostKind>(initialKind);
   const [sr, setSr] = useState(sub ?? "");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -794,42 +842,116 @@ export const SubmitScreen = ({
     resubmit: false,
   });
   const [sending, setSending] = useState(false);
+  const [bodyUploading, setBodyUploading] = useState(false);
+  const bodyField = useRef<HTMLTextAreaElement>(null);
+  const bodyPicker = useRef<HTMLInputElement>(null);
+  const latestBody = useRef(body);
+  latestBody.current = body;
   const community = sr.trim().replace(/^\/?[rc]\/|^!/i, "");
+  const types = usePostTypes(community);
+  const canImages = site.features.images.posts;
+  const offered = POST_KINDS.filter(
+    (option) =>
+      (option.value !== "image" || canImages) &&
+      (!types ||
+        (option.value === "self"
+          ? types.text
+          : option.value === "link"
+            ? types.links
+            : types.images || types.galleries)),
+  );
+  // Several images make a gallery, where the site and community take them.
+  const maxImages = site.features.galleries && types?.galleries !== false ? GALLERY_MAX : 1;
+  const images = usePostImages(maxImages);
+  const done = images.images.filter((image) => image.ref);
+  const gallery = done.length > 1;
+
+  // A community that doesn't take the chosen kind switches to one it does.
+  useEffect(() => {
+    if (offered.length && !offered.some((option) => option.value === kind))
+      setKind(offered[0]!.value);
+  }, [offered, kind]);
+
   const validUrl = /^https?:\/\/\S+\.\S+/i.test(url.trim());
+  const imagesReady =
+    done.length > 0 &&
+    !images.uploading &&
+    !images.failed &&
+    (gallery
+      ? done.length >= GALLERY_MIN && types?.galleries !== false
+      : Boolean(done[0]?.url) && types?.images !== false);
   const ready =
-    site.validCommunityName(community) && title.trim().length > 0 && (kind === "self" || validUrl);
+    site.validCommunityName(community) &&
+    title.trim().length > 0 &&
+    (kind === "self" ? !bodyUploading : kind === "link" ? validUrl : imagesReady);
 
   const showRules = () =>
     nav.openSheet((onClosed) => <RulesSheet sub={community} onClosed={onClosed} />);
 
+  /** Uploads an image for the body and puts its Markdown where the cursor was. */
+  const attachToBody = (file: File | undefined) => {
+    if (!file || bodyUploading) return;
+    if (!IMAGE_TYPES.includes(file.type)) {
+      toast("Attach a PNG, JPEG, GIF or WebP image.");
+      return;
+    }
+    const el = bodyField.current;
+    const at = [el?.selectionStart ?? body.length, el?.selectionEnd ?? body.length] as const;
+    setBodyUploading(true);
+    uploadImage(file)
+      .then(({ markdown }) => {
+        // The text as it is now; it may have changed during the upload.
+        const current = latestBody.current;
+        const before = current.slice(0, Math.min(at[0], current.length));
+        const after = current.slice(Math.min(at[1], current.length)).replace(/^\n+/, "");
+        const lead = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+        const next = `${before}${lead}${markdown}\n\n${after}`;
+        if (next.length > BODY_MAX) toast("The post is too long to add the image.");
+        else setBody(next);
+      })
+      .catch((error: unknown) =>
+        toast(error instanceof Error ? error.message : `${site.name} could not take the image.`),
+      )
+      .finally(() => setBodyUploading(false));
+  };
+
   const send = () => {
     if (!ready || sending) return;
     setSending(true);
+    const common = { sr: community, title: title.trim(), ...options };
     void attempt(async () => {
-      const result = await runAction("submit", {
-        sr: community,
-        kind,
-        title: title.trim(),
-        ...(kind === "self" ? { text: body } : { url: url.trim() }),
-        ...options,
-      });
+      const result =
+        kind === "image" && gallery
+          ? await runAction("submit_gallery", {
+              ...common,
+              items: done.map((image) => ({ id: image.ref })),
+            })
+          : await runAction("submit", {
+              ...common,
+              kind,
+              ...(kind === "self"
+                ? { text: body }
+                : kind === "link"
+                  ? { url: url.trim() }
+                  : { url: done[0]!.url }),
+            });
       nav.back();
       if (result.id) window.setTimeout(() => nav.openPost(result.id!), 380);
     }, "Posted").then(() => setSending(false));
   };
 
+  const subtitle =
+    kind === "image" && gallery
+      ? "Gallery"
+      : (POST_KINDS.find((option) => option.value === kind)?.subtitle ?? "");
+
   return (
     <>
-      <ScreenHeader title="New Post" subtitle={kind === "self" ? "Text post" : "Link post"} />
+      <ScreenHeader title="New Post" subtitle={subtitle} />
       <div className="scroller">
         <div className="compose-form has-bottom-bar">
           <div className="segmented" role="radiogroup" aria-label="Post type">
-            {(
-              [
-                { value: "self", label: "Text", icon: "text" },
-                { value: "link", label: "Link", icon: "link" },
-              ] as const
-            ).map((option) => (
+            {offered.map((option) => (
               <button
                 key={option.value}
                 type="button"
@@ -843,6 +965,9 @@ export const SubmitScreen = ({
               </button>
             ))}
           </div>
+          {types && !offered.length ? (
+            <p className="sub-hint">{site.communityLabel(community)} doesn't take posts from OpenRelay.</p>
+          ) : null}
           <div className="field-row">
             <Field icon="subreddit" label="Subreddit" prefix={site.communityLabel("")} value={sr} onChange={setSr} />
             <button
@@ -857,9 +982,59 @@ export const SubmitScreen = ({
           </div>
           <Field icon="text" label="Title" value={title} onChange={setTitle} max={300} />
           {kind === "self" ? (
-            <Field label="Text (optional)" value={body} onChange={setBody} multiline max={40000} />
-          ) : (
+            <>
+              <Field
+                label="Text (optional)"
+                value={body}
+                onChange={setBody}
+                multiline
+                max={BODY_MAX}
+                inputRef={bodyField}
+              />
+              {canImages ? (
+                <div className="post-body-tools">
+                  <button
+                    type="button"
+                    className="btn is-text"
+                    disabled={bodyUploading}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => bodyPicker.current?.click()}
+                  >
+                    <Icon name="image" />
+                    {bodyUploading ? "Uploading…" : "Add image or GIF"}
+                  </button>
+                  <input
+                    ref={bodyPicker}
+                    type="file"
+                    accept={IMAGE_TYPES.join(",")}
+                    hidden
+                    onChange={(event) => {
+                      attachToBody(event.target.files?.[0]);
+                      event.target.value = "";
+                    }}
+                  />
+                </div>
+              ) : null}
+            </>
+          ) : kind === "link" ? (
             <Field icon="link" label="Url" type="url" value={url} onChange={setUrl} />
+          ) : (
+            <>
+              <PostImageGrid
+                images={images.images}
+                max={maxImages}
+                onAdd={images.add}
+                onRemove={images.remove}
+              />
+              {done.length === 1 && !done[0]!.url && !images.uploading ? (
+                <p className="sub-hint">
+                  {site.name} didn't say where it put the image. Add another to post a gallery, or
+                  use a text post.
+                </p>
+              ) : maxImages > 1 && !images.images.length ? (
+                <p className="sub-hint">Add one image, or several for a gallery.</p>
+              ) : null}
+            </>
           )}
         </div>
       </div>

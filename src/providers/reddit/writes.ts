@@ -2,7 +2,7 @@ import { isThingId, type Vote, type VoteResult } from "./votes.ts";
 import type { CommentNode } from "../../shared/api.ts";
 import { normalizeComments, safeUrl } from "./reddit.ts";
 import { hasMediaRef, toRichtext } from "./richtext.ts";
-import type { ImageFile } from "../upload.ts";
+import { GALLERY_MAX, GALLERY_MIN, type ImageFile } from "../upload.ts";
 
 /**
  * Writes to Reddit through its own `/api/*` endpoints with the tab's
@@ -14,6 +14,8 @@ import type { ImageFile } from "../upload.ts";
 type Fetch = typeof fetch;
 type Session = { uh: string; id: string; name: string };
 type Params = Record<string, string>;
+/** A JSON body's values (a gallery's items); form bodies take only strings. */
+type Body = Record<string, unknown>;
 
 let session: Promise<Session> | null = null;
 const pending = new Set<string>();
@@ -71,8 +73,9 @@ async function post(
   fetchFn: Fetch,
   origin: string,
   path: string,
-  params: (me: Session) => Params,
+  params: (me: Session) => Body,
   refused = "Reddit refused the request. Check that you are signed in.",
+  json = false,
 ): Promise<any> {
   for (let attempt = 0; ; attempt++) {
     session ??= readSession(fetchFn, origin);
@@ -88,10 +91,12 @@ async function post(
       credentials: "same-origin",
       headers: {
         Accept: "application/json",
-        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Type": json ? "application/json" : "application/x-www-form-urlencoded",
         "X-Modhash": me.uh,
       },
-      body: new URLSearchParams({ ...params(me), uh: me.uh, api_type: "json" }),
+      body: json
+        ? JSON.stringify({ ...params(me), api_type: "json" })
+        : new URLSearchParams({ ...(params(me) as Params), uh: me.uh, api_type: "json" }),
       signal: AbortSignal.timeout(20000),
     });
     // A stale modhash is rejected with 403; fetch a fresh one once.
@@ -108,12 +113,18 @@ async function post(
         `Reddit could not complete the request (${response.status}).`,
       );
     const body = await response.json().catch(() => ({}));
+    // Form posts list errors as `[code, message, field]`; JSON ones as objects.
     const errors = body?.json?.errors;
-    if (Array.isArray(errors) && errors.length)
+    if (Array.isArray(errors) && errors.length) {
+      const [first] = errors;
       throw new Refused(
-        String(errors[0]?.[1] || "Reddit could not complete the request."),
-        String(errors[0]?.[0] ?? ""),
+        String(
+          (Array.isArray(first) ? first[1] : first?.message) ||
+            "Reddit could not complete the request.",
+        ),
+        String((Array.isArray(first) ? first[0] : first?.error) ?? ""),
       );
+    }
     return body;
   }
 }
@@ -167,8 +178,31 @@ const text = (value: unknown, max: number, required = true): string =>
     : fail();
 const flag = (value: unknown): string => (value === true ? "true" : "false");
 
+/** An image uploaded through `apiUpload`: on Reddit's S3 bucket, over https. */
+const uploadedUrl = (value: unknown): string => {
+  try {
+    const url = new URL(String(value));
+    if (url.protocol === "https:" && UPLOAD_HOST.test(url.hostname) && url.pathname.length > 1)
+      return url.href;
+  } catch {
+    // Refused below.
+  }
+  return fail();
+};
+/** An uploaded image's media ID, as `apiUpload` returns it. */
+const mediaId = (value: unknown): string =>
+  typeof value === "string" && MEDIA_ID.test(value) ? value : fail();
+
+/** How long a gallery image's caption may be. */
+const CAPTION_MAX = 180;
+
 type Args = Record<string, unknown>;
-type Action = { path: string; params: (args: Args, me: Session) => Params };
+type Action = {
+  path: string;
+  params: (args: Args, me: Session) => Body;
+  /** Sent as JSON rather than a form (a gallery's list of items). */
+  json?: true;
+};
 
 const ACTIONS: Record<string, Action> = {
   // Inbox
@@ -224,20 +258,50 @@ const ACTIONS: Record<string, Action> = {
     params: (a, me) => ({ name: user(a.name), type: "friend", container: me.id || fail() }),
   },
   // New post
+  // A text, link or single-image post. An image post's `url` is one this
+  // tab uploaded (`apiUpload`); a text post with images by ID goes as richtext.
   submit: {
     path: "/api/submit",
     params: (a) => {
-      const kind = a.kind === "link" ? "link" : a.kind === "self" ? "self" : fail();
-      const url = kind === "link" ? safeUrl(a.url) || fail() : "";
+      const kind =
+        a.kind === "link" || a.kind === "self" || a.kind === "image" ? a.kind : fail();
       return {
         sr: community(a.sr),
         kind,
         title: text(a.title, 300),
-        ...(kind === "link" ? { url } : { text: text(a.text ?? "", 40000, false) }),
+        ...(kind === "link"
+          ? { url: safeUrl(a.url) || fail() }
+          : kind === "image"
+            ? { url: uploadedUrl(a.url) }
+            : { text: text(a.text ?? "", 40000, false) }),
         sendreplies: a.sendreplies === false ? "false" : "true",
         nsfw: flag(a.nsfw),
         spoiler: flag(a.spoiler),
         resubmit: flag(a.resubmit),
+      };
+    },
+  },
+  // Two to twenty images this tab uploaded, by media ID, each with an
+  // optional caption.
+  submit_gallery: {
+    path: "/api/submit_gallery_post.json",
+    json: true,
+    params: (a) => {
+      const items = Array.isArray(a.items) ? a.items : fail();
+      if (items.length < GALLERY_MIN || items.length > GALLERY_MAX) fail();
+      return {
+        sr: community(a.sr),
+        title: text(a.title, 300),
+        items: items.map((item: any) => ({
+          media_id: mediaId(item?.id),
+          caption: text(item?.caption ?? "", CAPTION_MAX, false),
+          outbound_url: "",
+        })),
+        sendreplies: a.sendreplies !== false,
+        nsfw: a.nsfw === true,
+        spoiler: a.spoiler === true,
+        show_error_list: true,
+        validate_on_submit: true,
       };
     },
   },
@@ -316,6 +380,56 @@ async function newestReply(
   }
 }
 
+/** How long to wait before each further look for a post Reddit hasn't listed yet. */
+const POST_LOOKS = [2000, 3000, 5000];
+
+/**
+ * The post just submitted to `sr` titled `title`, from the account's newest
+ * posts, for when Reddit's answer doesn't name it: an image post is made
+ * once Reddit has processed the image, and its answer gives only a
+ * websocket to wait on. Only one created since `since` (less a minute for
+ * clock skew) counts.
+ */
+async function newestPost(
+  fetchFn: Fetch,
+  origin: string,
+  sr: string,
+  title: string,
+  since: number,
+  wait: (ms: number) => Promise<void>,
+): Promise<string | undefined> {
+  const me = await session?.catch(() => null);
+  if (!me?.name) return undefined;
+  for (let look = 0; ; look++) {
+    let found: string | undefined;
+    try {
+      const url = new URL(`/user/${me.name}/submitted.json`, origin);
+      url.search = new URLSearchParams({ sort: "new", limit: "10", raw_json: "1" }).toString();
+      const response = await fetchFn(url, {
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(15000),
+      });
+      const listing = response.ok ? await response.json().catch(() => null) : null;
+      const children: any[] = Array.isArray(listing?.data?.children) ? listing.data.children : [];
+      found = children
+        .map((child) => child?.data)
+        .find(
+          (post) =>
+            String(post?.subreddit ?? "").toLowerCase() === sr.toLowerCase() &&
+            post?.title === title &&
+            Number(post?.created_utc) * 1000 >= since - 60000 &&
+            /^t3_[a-z0-9]+$/i.test(String(post?.name)),
+        )?.name;
+    } catch {
+      // Looked again below, or given up.
+    }
+    const delay = POST_LOOKS[look];
+    if (found || delay === undefined) return found;
+    await wait(delay);
+  }
+}
+
 /**
  * The comment Reddit created for a reply. Reddit may answer `/api/comment`
  * with the full comment, or with a short form (`id` already a full name,
@@ -381,17 +495,25 @@ export async function apiAction(
   const checked = versions.map((version) =>
     action.params(version, { uh: "", id: "t2_validate", name: "" }),
   )[0]!;
-  // A reply or edit with media by ID (an upload, a Giphy GIF) goes as
-  // richtext instead.
+  // A reply, edit or text post with media by ID (an upload, a Giphy GIF)
+  // goes as richtext instead.
+  const rich = writing || (name === "submit" && checked.kind === "self");
   const send = (version: Args) => {
     const markdown = String(version.text ?? "");
-    const rtjson = writing && hasMediaRef(markdown) ? toRichtext(markdown) : null;
-    return post(fetchFn, origin, action.path, (me) => {
-      const params = action.params(version, me);
-      if (rtjson === null) return params;
-      delete params.text;
-      return { ...params, richtext_json: rtjson };
-    });
+    const rtjson = rich && hasMediaRef(markdown) ? toRichtext(markdown) : null;
+    return post(
+      fetchFn,
+      origin,
+      action.path,
+      (me) => {
+        const params = action.params(version, me);
+        if (rtjson === null) return params;
+        delete params.text;
+        return { ...params, richtext_json: rtjson };
+      },
+      undefined,
+      action.json === true,
+    );
   };
   const sentAt = Date.now();
   let reason: string | null = null;
@@ -406,7 +528,7 @@ export async function apiAction(
       !(error instanceof Refused) ||
       error.code === "RATELIMIT" ||
       !fallback ||
-      !hasMediaRef(checked.text ?? "")
+      !hasMediaRef(String(checked.text ?? ""))
     )
       throw error;
     reason = error.message;
@@ -422,7 +544,20 @@ export async function apiAction(
   }
   const data = body?.json?.data;
   const created = data?.things?.[0]?.data;
-  const id = String(data?.name ?? created?.name ?? fullName(created?.id) ?? "");
+  let id = String(data?.name ?? created?.name ?? fullName(created?.id) ?? "");
+  // A gallery's answer names it by `id`, already a full name.
+  if (!id && /^t3_[a-z0-9]+$/i.test(String(data?.id))) id = String(data.id);
+  // An image post's names none: it's found among the account's newest posts.
+  if (!id && (name === "submit" || name === "submit_gallery"))
+    id =
+      (await newestPost(
+        fetchFn,
+        origin,
+        String(checked.sr),
+        String(checked.title),
+        sentAt,
+        wait,
+      )) ?? "";
   const url = safeUrl(data?.url);
   // A posted reply comes back as the new comment, so it can be shown at once.
   let comment =
@@ -432,7 +567,7 @@ export async function apiAction(
   // An answer without it (Reddit's to a reply or edit with a GIF or image)
   // leaves the comment to be found: an edited one by its ID, a new reply to
   // a post or comment among the account's newest comments.
-  const target = checked.thing_id ?? "";
+  const target = String(checked.thing_id ?? "");
   if (!comment && name === "edit" && target.startsWith("t1_"))
     comment = await commentInfo(fetchFn, origin, target);
   if (!comment && name === "comment" && /^t[13]_/.test(target))
@@ -447,6 +582,10 @@ export async function apiAction(
 
 /** Where Reddit's upload leases may send a file: its S3 bucket. */
 const UPLOAD_HOST = /^reddit-uploaded-media\.s3(?:-accelerate|[.-][a-z0-9-]+)?\.amazonaws\.com$/;
+/** A media ID Reddit's upload lease names. */
+const MEDIA_ID = /^[a-z0-9]{1,30}$/i;
+/** An S3 object key in Reddit's bucket. */
+const UPLOAD_KEY = /^[\w./-]{1,200}$/;
 
 /** The `mimetype` new Reddit's lease takes for each type a reply can attach. */
 const LEASE_TYPES: Record<string, string> = {
@@ -468,7 +607,8 @@ export const csrfToken = (cookie: string): string | null =>
  * `CreateMediaUploadLease` GraphQL call (same-origin, with the session's
  * cookies and CSRF token) leases an upload to Reddit's S3 bucket and names
  * the media, the file goes to S3 without credentials, and the reply refers
- * to it as `![img](<media id>)`. The older `/api/media/asset.json` takes only
+ * to it as `![img](<media id>)`. A gallery takes the media ID too; an image
+ * post takes `url`, where the file is in the bucket. The older `/api/media/asset.json` takes only
  * OAuth tokens and refuses a browser session with 403.
  */
 export async function apiUpload(
@@ -476,7 +616,7 @@ export async function apiUpload(
   origin: string,
   image: ImageFile,
   csrf: string | null,
-): Promise<{ id: string }> {
+): Promise<{ id: string; url?: string }> {
   const mimetype = Object.hasOwn(LEASE_TYPES, image.type) ? LEASE_TYPES[image.type] : undefined;
   if (!mimetype) throw new Error("Invalid request");
   if (!csrf) throw new Error("Sign in to Reddit first.");
@@ -516,7 +656,7 @@ export async function apiUpload(
   }
   if (
     typeof id !== "string" ||
-    !/^[a-z0-9]{1,30}$/i.test(id) ||
+    !MEDIA_ID.test(id) ||
     !target ||
     target.protocol !== "https:" ||
     !UPLOAD_HOST.test(target.hostname) ||
@@ -525,9 +665,17 @@ export async function apiUpload(
     throw new Error("Reddit did not accept the image upload.");
   // Despite their name, these are the S3 form's fields; the file goes last.
   const form = new FormData();
+  let key = "";
   for (const field of fields)
-    if (typeof field?.header === "string" && typeof field?.value === "string")
+    if (typeof field?.header === "string" && typeof field?.value === "string") {
       form.append(field.header, field.value);
+      if (field.header === "key") key = field.value;
+    }
+  // Where the file will be, for an image post; replies need only the ID.
+  const url =
+    UPLOAD_KEY.test(key) && !key.split("/").includes("..")
+      ? new URL(key, new URL("/", target)).href
+      : undefined;
   form.append("file", new Blob([image.bytes], { type: image.type }), image.name);
   const stored = await fetchFn(target, {
     method: "POST",
@@ -544,7 +692,7 @@ export async function apiUpload(
         : `Reddit could not store the image (${stored.status}).`,
     );
   }
-  return { id };
+  return url ? { id, url } : { id };
 }
 
 /** Forget the cached session (tests). */

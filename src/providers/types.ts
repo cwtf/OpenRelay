@@ -72,8 +72,13 @@ export type ReaderFeatures = {
   wiki: boolean;
   /** Restoring removed posts from Arctic Shift's Reddit archive. */
   archive: boolean;
-  /** Images and GIFs attached to replies and edits, and to message replies. */
-  images: { comments: boolean; messages: boolean };
+  /**
+   * Images and GIFs attached to replies and edits, to message replies, and
+   * to new posts (an image post, and images in a text post's body).
+   */
+  images: { comments: boolean; messages: boolean; posts: boolean };
+  /** Posts of several images (Reddit's galleries). */
+  galleries: boolean;
 };
 
 export type ReaderProvider = {
@@ -171,8 +176,10 @@ export type ReaderProvider = {
     args?: Record<string, unknown>,
   ): Promise<{ id?: string; url?: string; comment?: CommentNode; linked?: true; reason?: string }>;
   /**
-   * Uploads an image for a reply, by the page with the viewer's session.
-   * `markdown` embeds it; `ref` is the ID or URL that Markdown refers to.
+   * Uploads an image for a reply or post, by the page with the viewer's
+   * session. `markdown` embeds it; `ref` is the ID or URL that Markdown
+   * refers to (a gallery's item); `url` is where the image is, for an image
+   * post, when the site said.
    */
-  uploadImage(file: Blob): Promise<{ markdown: string; ref: string }>;
+  uploadImage(file: Blob): Promise<{ markdown: string; ref: string; url?: string }>;
 };

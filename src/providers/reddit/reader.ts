@@ -24,7 +24,7 @@ import type {
   SearchSort,
   Timeframe,
 } from "../../shared/api";
-import { ApiFailure } from "../../shared/api";
+import { ApiFailure, type PostTypes } from "../../shared/api";
 import { bridge, pageUrl } from "../../extension/bridge";
 import type { ReaderProvider } from "../types";
 import { encodeImage, UPLOAD_TIMEOUT } from "../upload";
@@ -521,6 +521,7 @@ async function fetchAbout(sub: string): Promise<AboutResponse> {
             ),
           }
         : {}),
+      ...postTypes(d),
       ...(typeof d.comment_score_hide_mins === "number" && d.comment_score_hide_mins > 0
         ? { scoreHideMinutes: d.comment_score_hide_mins }
         : {}),
@@ -532,6 +533,24 @@ async function fetchAbout(sub: string): Promise<AboutResponse> {
     },
   };
 }
+/**
+ * Which posts a subreddit takes, by its about page: `submission_type` is
+ * `any`, `link` or `self`, and image and gallery posts count as links.
+ */
+const postTypes = (d: any): { postTypes?: PostTypes } => {
+  const type = d?.submission_type;
+  if (type !== "any" && type !== "link" && type !== "self") return {};
+  const links = type !== "self";
+  return {
+    postTypes: {
+      text: type !== "link",
+      links,
+      images: links && d.allow_images !== false,
+      galleries: links && d.allow_galleries !== false,
+    },
+  };
+};
+
 /** Every community the signed-in viewer subscribes to, alphabetically. */
 async function fetchSubscriptions(): Promise<Community[]> {
   const found = new Map<string, Community>();
@@ -659,8 +678,11 @@ async function fetchWiki(sub: string): Promise<string> {
 /** A validated write performed by the Reddit tab with the viewer's session. */
 /**
  * A reply or edit may be sent twice (its media as links) with Reddit's
- * rate limit waited out in between, so it gets longer than other writes.
+ * rate limit waited out in between, and a new image post is looked for
+ * among the account's posts once Reddit has made it, so they get longer
+ * than other writes.
  */
+const LONG_WRITES = ["comment", "edit", "submit", "submit_gallery"];
 const WRITE_TIMEOUT = 60000;
 
 const runAction = (
@@ -671,18 +693,25 @@ const runAction = (
     "action",
     undefined,
     { op, args },
-    op === "comment" || op === "edit" ? WRITE_TIMEOUT : undefined,
+    LONG_WRITES.includes(op) ? WRITE_TIMEOUT : undefined,
   );
 
-/** An image for a reply, uploaded by the Reddit tab: `![img](<asset id>)`. */
-async function uploadImage(file: Blob): Promise<{ markdown: string; ref: string }> {
-  const { id } = await bridge<{ id: string }>(
+/**
+ * An image for a reply or post, uploaded by the Reddit tab: `![img](<asset id>)`
+ * in a body, the ID in a gallery, its `url` in an image post.
+ */
+async function uploadImage(file: Blob): Promise<{ markdown: string; ref: string; url?: string }> {
+  const { id, url } = await bridge<{ id: string; url?: string }>(
     "upload",
     undefined,
     { file: await encodeImage(file) },
     UPLOAD_TIMEOUT,
   );
-  return { markdown: `![${file.type === "image/gif" ? "gif" : "img"}](${id})`, ref: id };
+  return {
+    markdown: `![${file.type === "image/gif" ? "gif" : "img"}](${id})`,
+    ref: id,
+    ...(typeof url === "string" ? { url } : {}),
+  };
 }
 
 const FEEDS = ["home", "popular"];
@@ -698,7 +727,8 @@ export const redditReader: ReaderProvider = {
     wiki: true,
     archive: true,
     // Reddit's messages are plain Markdown.
-    images: { comments: true, messages: false },
+    images: { comments: true, messages: false, posts: true },
+    galleries: true,
   },
   communityLabel: (name) => `r/${name}`,
   isCommunity: (name) => !FEEDS.includes(name.toLowerCase()) && !name.includes("+"),

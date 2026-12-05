@@ -336,7 +336,8 @@ export const lemmyReader: ReaderProvider = {
     moderation: false,
     wiki: false,
     archive: false,
-    images: { comments: true, messages: true },
+    images: { comments: true, messages: true, posts: true },
+    galleries: false,
   },
   communityLabel: (name) => (name === "Home" || LEMMY_FEEDS.includes(name) ? name : `c/${name}`),
   isCommunity: (name) => name !== "Home" && !LEMMY_FEEDS.includes(name),
@@ -385,6 +386,6 @@ export const lemmyReader: ReaderProvider = {
       { file: await encodeImage(file) },
       UPLOAD_TIMEOUT,
     );
-    return { markdown: `![](${url})`, ref: url };
+    return { markdown: `![](${url})`, ref: url, url };
   },
 };

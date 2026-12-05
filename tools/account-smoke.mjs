@@ -21,8 +21,20 @@ const context = await chromium.launchPersistentContext(
     viewport: { width: 900, height: 900 },
   },
 );
+// New Reddit's CSRF cookie, which its image upload lease sends back.
+await context.addCookies([
+  { name: "csrf_token", value: "fixturecsrf1234", domain: "www.reddit.com", path: "/", secure: true, sameSite: "Strict" },
+]);
 const errors = [];
 const writes = [];
+const uploads = [];
+// 1x1 PNG, picked as a post's images.
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+const pngFile = (name) => ({ name, mimeType: "image/png", buffer: png });
+let leases = 0;
 const post = (id, title, extra = {}) => ({
   kind: "t3",
   data: {
@@ -67,20 +79,65 @@ const json = {
   "/prefs/friends.json": [{ kind: "UserList", data: { children: [{ name: "zed", date: 2 }, { name: "amy", date: 1 }] } }],
   "/r/test/about/rules.json": { rules: [{ short_name: "Be kind", description: "No **insults**." }] },
 };
+await context.route(/^https:\/\/reddit-uploaded-media\.s3-accelerate\.amazonaws\.com\//, async (route) => {
+  const headers = await route.request().allHeaders();
+  uploads.push(route.request().url());
+  return route.fulfill({
+    status: 201,
+    headers: { "access-control-allow-origin": headers.origin ?? "*" },
+    body: "",
+  });
+});
 await context.route(/^https:\/\/www\.reddit\.com\//, async (route) => {
   const request = route.request();
   const url = new URL(request.url());
   if (request.method() !== "GET") {
-    writes.push({ path: url.pathname, body: Object.fromEntries(new URLSearchParams(request.postData())) });
+    const isJson = (request.headers()["content-type"] ?? "").includes("application/json");
+    const body = isJson
+      ? JSON.parse(request.postData() ?? "null")
+      : Object.fromEntries(new URLSearchParams(request.postData()));
+    // New Reddit's image upload lease, as its own composer asks for it.
+    if (url.pathname === "/svc/shreddit/graphql") {
+      const mediaId = `fixtureasset${++leases}`;
+      return route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          data: {
+            createMediaUploadLease: {
+              mediaId,
+              uploadLease: {
+                uploadLeaseUrl: "https://reddit-uploaded-media.s3-accelerate.amazonaws.com/",
+                uploadLeaseHeaders: [{ header: "key", value: `uploads/${mediaId}` }],
+              },
+              ok: true,
+              errors: null,
+            },
+          },
+          errors: [],
+        }),
+      });
+    }
+    writes.push({ path: url.pathname, body });
     return route.fulfill({
       contentType: "application/json",
       body: JSON.stringify(
-        url.pathname === "/api/submit"
-          ? { json: { errors: [], data: { name: "t3_new1", url: "https://www.reddit.com/r/test/comments/new1/x/" } } }
-          : {},
+        // An image post is made once Reddit has processed the image: its
+        // answer names no post, only a websocket to wait on.
+        url.pathname === "/api/submit" && body.kind === "image"
+          ? { json: { errors: [], data: { websocket_url: "wss://fixture.invalid/x", user_submitted_page: "/user/fixture_user/submitted/" } } }
+          : url.pathname === "/api/submit"
+            ? { json: { errors: [], data: { name: "t3_new1", url: "https://www.reddit.com/r/test/comments/new1/x/" } } }
+            : url.pathname === "/api/submit_gallery_post.json"
+              ? { json: { errors: [], data: { id: "t3_gal1", url: "https://www.reddit.com/gallery/gal1" } } }
+              : {},
       ),
     });
   }
+  if (url.pathname === "/user/fixture_user/submitted.json")
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify(listing([post("img1", "My image post", { created_utc: Math.floor(Date.now() / 1000) })])),
+    });
   if (url.pathname.startsWith("/svc/shreddit/")) htmlPieces.push(url.pathname);
   if (refuseFeed && url.pathname === "/r/test/hot.json")
     return route.fulfill({ status: 403, contentType: "text/html", body: "<p>blocked</p>" });
@@ -331,6 +388,61 @@ try {
   });
   await app.locator(".screen.is-detail").getByText("Opened post").waitFor();
 
+  // A text post with an image in its body goes as richtext.
+  await drawer("New Post");
+  await top().getByLabel("Title").fill("With a picture");
+  await top().getByLabel("Text (optional)").fill("Look:");
+  await top().locator('input[type="file"]').setInputFiles(pngFile("cat.png"));
+  await top().getByRole("button", { name: "Add image or GIF" }).waitFor();
+  assert.match(await top().getByLabel("Text (optional)").inputValue(), /^Look:\n\n!\[img\]\(fixtureasset1\)\n\n$/);
+  await top().getByRole("button", { name: "Post" }).click();
+  await app.locator(".toast", { hasText: "Posted" }).last().waitFor();
+  assert.equal(lastWrite().path, "/api/submit");
+  assert.equal(lastWrite().body.text, undefined);
+  assert.deepEqual(JSON.parse(lastWrite().body.richtext_json).document[1], { e: "img", id: "fixtureasset1" });
+  await settle();
+
+  // An image post: the image's S3 URL, then the post Reddit made is found
+  // among the account's newest posts and opened.
+  await drawer("New Post");
+  await top().getByRole("radio", { name: "Image" }).click();
+  await top().getByLabel("Title").fill("My image post");
+  await top().locator('input[type="file"]').setInputFiles(pngFile("one.png"));
+  await top().getByRole("img", { name: "Image 1" }).waitFor();
+  await top().locator(".post-image-state").waitFor({ state: "detached" });
+  await page.screenshot({ path: resolve(out, "account-submit-image.png") });
+  await top().getByRole("button", { name: "Post" }).click();
+  await app.locator(".toast", { hasText: "Posted" }).last().waitFor({ timeout: 15000 });
+  assert.deepEqual(lastWrite().body, {
+    sr: "test", kind: "image", title: "My image post",
+    url: "https://reddit-uploaded-media.s3-accelerate.amazonaws.com/uploads/fixtureasset2",
+    sendreplies: "true", nsfw: "false", spoiler: "false", resubmit: "false", uh: "fixturemodhash1", api_type: "json",
+  });
+  await settle();
+
+  // Two images make a gallery, sent as JSON by media ID.
+  await drawer("New Post");
+  await top().getByRole("radio", { name: "Image" }).click();
+  await top().getByLabel("Title").fill("My gallery");
+  await top().locator('input[type="file"]').setInputFiles([pngFile("a.png"), pngFile("b.png")]);
+  await top().getByRole("img", { name: "Image 2" }).waitFor();
+  await top().locator(".post-image-state").first().waitFor({ state: "detached" });
+  await top().locator(".post-image-state").waitFor({ state: "detached" });
+  await top().getByText("Gallery", { exact: true }).waitFor();
+  await top().getByRole("button", { name: "Post" }).click();
+  await app.locator(".toast", { hasText: "Posted" }).last().waitFor();
+  assert.equal(lastWrite().path, "/api/submit_gallery_post.json");
+  assert.deepEqual(lastWrite().body, {
+    sr: "test", title: "My gallery",
+    items: [
+      { media_id: "fixtureasset3", caption: "", outbound_url: "" },
+      { media_id: "fixtureasset4", caption: "", outbound_url: "" },
+    ],
+    sendreplies: true, nsfw: false, spoiler: false, show_error_list: true, validate_on_submit: true, api_type: "json",
+  });
+  assert.equal(uploads.length, 4);
+  await settle();
+
   // Reddit refuses the feed's JSON once: the session reads its HTML from then
   // on, but the inbox and a reply's context still load from JSON.
   refuseFeed = true;
@@ -350,7 +462,7 @@ try {
   assert.equal(context.pages().length, 2); // No tabs opened for these screens.
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: in-reader Profile (sections, karma, follows Layout), User (friend, message), Compose, Inbox (read, reply, read all, swipe actions, tapping a reply opens its context scrolled to the comment, from JSON even after the session fell back to Reddit's HTML), Moderator (reports, approve), Friends (remove), New Post (rules, options, submit); writes only to /api/*.",
+    "PASS: in-reader Profile (sections, karma, follows Layout), User (friend, message), Compose, Inbox (read, reply, read all, swipe actions, tapping a reply opens its context scrolled to the comment, from JSON even after the session fell back to Reddit's HTML), Moderator (reports, approve), Friends (remove), New Post (rules, options, submit; an image in the body as richtext, an image post, a gallery); writes only to /api/*.",
   );
 } finally {
   await context.close();

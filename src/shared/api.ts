@@ -250,6 +250,9 @@ export type SubredditRule = { title: string; description: string };
 
 export type Moderator = { name: string; since: number; permissions: string[] };
 
+/** Which posts a community takes. */
+export type PostTypes = { text: boolean; links: boolean; images: boolean; galleries: boolean };
+
 export type SubredditAbout = {
   name: string;
   title?: string;
@@ -266,6 +269,8 @@ export type SubredditAbout = {
    * `giphy`, `static`, `animated`, `expression`); absent when unknown.
    */
   commentMedia?: string[];
+  /** Which posts the community takes; absent when unknown (all of them). */
+  postTypes?: PostTypes;
   /** How long new comments' scores stay hidden (`comment_score_hide_mins`), when set. */
   scoreHideMinutes?: number;
   description?: string;
