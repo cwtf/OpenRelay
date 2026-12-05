@@ -22,3 +22,35 @@ export function withMoreReplies(
     moreReplies: loaded.more && replies.length > node.replies.length,
   };
 }
+
+const descendants = (node: CommentNode): number =>
+  node.replies.reduce((sum, reply) => sum + 1 + descendants(reply), 0);
+
+/**
+ * A reloaded thread with the replies already opened in the one it replaces.
+ * "Load more comments" fetches the whole thread again with a higher limit,
+ * so a comment whose "more replies" were loaded would lose them: where the
+ * shown copy of a comment has more below it than the new one, its replies
+ * stay. The comment itself (score, text) comes from the new copy.
+ */
+export function keepLoadedReplies(
+  shown: CommentNode[],
+  fresh: CommentNode[],
+): CommentNode[] {
+  const byId = new Map<string, CommentNode>();
+  const index = (nodes: CommentNode[]) => {
+    for (const node of nodes) {
+      byId.set(node.id, node);
+      index(node.replies);
+    }
+  };
+  index(shown);
+  const merge = (nodes: CommentNode[]): CommentNode[] =>
+    nodes.map((node) => {
+      const old = byId.get(node.id);
+      if (old && descendants(old) > descendants(node))
+        return { ...node, replies: old.replies, moreReplies: old.moreReplies };
+      return node.replies.length ? { ...node, replies: merge(node.replies) } : node;
+    });
+  return merge(fresh);
+}

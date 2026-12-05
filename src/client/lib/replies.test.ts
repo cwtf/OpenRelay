@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import type { CommentNode } from "../../shared/api.ts";
-import { withMoreReplies } from "./replies.ts";
+import { keepLoadedReplies, withMoreReplies } from "./replies.ts";
 
 const node = (id: string, replies: CommentNode[] = []): CommentNode => ({
   id,
@@ -45,4 +45,21 @@ test("stops offering more when a load adds nothing", () => {
   const parent = node("t1_p", [node("t1_a")]);
   const next = withMoreReplies(parent, { replies: [node("t1_a")], more: true });
   assert.equal(next.moreReplies, false);
+});
+
+test("a reloaded thread keeps replies opened in the shown one", () => {
+  const opened = { ...node("a", [node("a1"), node("a2"), node("a3")]), moreReplies: false };
+  const shown = [opened, node("b", [node("b1")])];
+  const fresh = [
+    { ...node("a", [node("a1")]), score: 9 },
+    node("b", [node("b1", [node("b1x")])]),
+    node("c"),
+  ];
+  const merged = keepLoadedReplies(shown, fresh);
+  assert.deepEqual(merged.map((n) => n.id), ["a", "b", "c"]);
+  assert.equal(merged[0]!.score, 9);
+  assert.deepEqual(merged[0]!.replies.map((n) => n.id), ["a1", "a2", "a3"]);
+  assert.equal(merged[0]!.moreReplies, false);
+  // The new copy wins where it has as much or more.
+  assert.deepEqual(merged[1]!.replies[0]!.replies.map((n) => n.id), ["b1x"]);
 });

@@ -332,6 +332,8 @@ export type Prefs = {
    * reads it from the saved prefs; only hosts with `ReaderHost.inAppLinks`.
    */
   linksInApp: boolean;
+  /** Load the next top-level comments when the list nears its end. */
+  autoLoadComments: boolean;
 };
 
 export const DEFAULT_PREFS: Prefs = {
@@ -355,6 +357,7 @@ export const DEFAULT_PREFS: Prefs = {
   offlineVideos: true,
   offlineFeedCount: 25,
   linksInApp: true,
+  autoLoadComments: true,
 };
 
 export type InitResponse = {

@@ -494,6 +494,12 @@ export const SettingsSheet = ({ onClosed }: { onClosed: () => void }) => {
             value={prefs.giphyGifs}
             onChange={set("giphyGifs")}
           />
+          <Toggle
+            label="Load more comments automatically"
+            hint="Top-level comments load as you scroll to the end"
+            value={prefs.autoLoadComments}
+            onChange={set("autoLoadComments")}
+          />
 
           {readerHost().inAppLinks ? (
             <>

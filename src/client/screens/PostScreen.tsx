@@ -64,7 +64,7 @@ import {
   decodeEntities,
   savableInBody,
 } from "../lib/markdown";
-import { withMoreReplies } from "../lib/replies";
+import { keepLoadedReplies, withMoreReplies } from "../lib/replies";
 import { isAnimated, type SavedMedia } from "../lib/savedMedia";
 import { isSaved, toggleSaved } from "../lib/savedMediaStore";
 import {
@@ -277,7 +277,7 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
 
   const requestId = useRef(0);
   const load = useCallback(
-    (nextSort: CommentSort, nextLimit: number, fresh: boolean) => {
+    (nextSort: CommentSort, nextLimit: number, fresh: boolean, keep = false) => {
       const id = ++requestId.current;
       const request = thread
         ? fetchContext(postId, thread, nextSort).catch(() => {
@@ -292,7 +292,9 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
           setPost(data.post);
           setBodyLoaded(true);
           captureLayout();
-          setTree(data.comments);
+          setTree((current) =>
+            keep && current ? keepLoadedReplies(current, data.comments) : data.comments,
+          );
           setMoreRoot(data.moreComments);
           setNotice(data.notice ?? "");
           setStatus("idle");
@@ -391,8 +393,40 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
     const next = limit + 60;
     setLimit(next);
     setStatus("more");
-    void load(sort, next, true);
+    void load(sort, next, true, true);
   };
+
+  // Automatic "Load more comments": the root row's next page loads as the list
+  // nears its end. Only top-level comments, never from the archive, and never
+  // again until a load has added some, so a source that keeps offering more
+  // without sending any can't loop. After an error it waits for a tap.
+  const autoMoreRef = useRef<HTMLDivElement>(null);
+  const autoCount = useRef(-1);
+  const topLevel = tree?.length ?? 0;
+  const autoLoad =
+    prefs.autoLoadComments && !archiveOnly && Boolean(tree) && moreRoot && status === "idle";
+  const loadMoreRootRef = useRef(loadMoreRoot);
+  loadMoreRootRef.current = loadMoreRoot;
+  // A new sort or thread starts counting again.
+  useEffect(() => {
+    autoCount.current = -1;
+  }, [sort, thread]);
+  useEffect(() => {
+    const sentinel = autoMoreRef.current;
+    const root = scrollerRef.current;
+    if (!autoLoad || !sentinel || !root || typeof IntersectionObserver === "undefined")
+      return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting || autoCount.current === topLevel) return;
+        autoCount.current = topLevel;
+        loadMoreRootRef.current();
+      },
+      { root, rootMargin: "800px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [autoLoad, topLevel]);
 
   const retry = () => {
     setStatus("loading");
@@ -1404,6 +1438,7 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
               onClick={loadMoreRoot}
             />
           ) : null}
+          {autoLoad ? <div ref={autoMoreRef} aria-hidden="true" /> : null}
         </div>
       </div>
 
