@@ -45,6 +45,7 @@ import {
   ComposeScreen,
   FriendsScreen,
   InboxScreen,
+  InboxSearchScreen,
   ModeratorScreen,
   ProfileScreen,
   ProfileSearchScreen,
@@ -85,6 +86,7 @@ type Route =
   | { kind: "profile"; user: string }
   | { kind: "profile-search"; user: string }
   | { kind: "inbox" }
+  | { kind: "inbox-search" }
   | { kind: "moderator" }
   | { kind: "friends" }
   | { kind: "offline" }
@@ -116,6 +118,7 @@ const LIST_ROUTES = new Set<Route["kind"]>([
   "profile",
   "profile-search",
   "inbox",
+  "inbox-search",
   "moderator",
   "friends",
   "offline",
@@ -616,6 +619,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
       },
       openProfileSearch: (user) => push({ kind: "profile-search", user }),
       openInbox: () => push({ kind: "inbox" }),
+      openInboxSearch: () => push({ kind: "inbox-search" }),
       openModerator: () => push({ kind: "moderator" }),
       openFriends: () => push({ kind: "friends" }),
       openOffline: () => push({ kind: "offline" }),
@@ -742,6 +746,8 @@ const Reader = ({ init }: { init: InitResponse }) => {
                 <ProfileSearchScreen user={entry.route.user} />
               ) : entry.route.kind === "inbox" ? (
                 <InboxScreen />
+              ) : entry.route.kind === "inbox-search" ? (
+                <InboxSearchScreen />
               ) : entry.route.kind === "moderator" ? (
                 <ModeratorScreen />
               ) : entry.route.kind === "friends" ? (

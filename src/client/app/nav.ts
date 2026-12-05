@@ -50,6 +50,8 @@ export type Nav = {
   /** Searching a profile's comments, from its header's search icon. */
   openProfileSearch: (user: string) => void;
   openInbox: () => void;
+  /** Searching the inbox, from its header's search icon. */
+  openInboxSearch: () => void;
   openModerator: () => void;
   openFriends: () => void;
   /** Posts saved for offline reading. */

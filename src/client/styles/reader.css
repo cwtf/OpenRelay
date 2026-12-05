@@ -5002,3 +5002,27 @@ button.appbar-title {
 .archive-post-tag {
   padding: 0 14px 10px;
 }
+
+/* The inbox search: five sections scroll sideways rather than squeeze. */
+.inbox-scope-switch .filter-chip {
+  flex: 1 0 auto;
+}
+
+.inbox-search-foot .feed-state {
+  min-height: 0;
+  padding: 20px 16px 8px;
+}
+
+.inbox-search-note {
+  margin: 0;
+  padding: 4px 24px 16px;
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Searched words, marked with the CSS Custom Highlight API (lib/highlight.ts). */
+::highlight(openrelay-search) {
+  background-color: var(--primary-soft);
+  color: var(--text);
+}

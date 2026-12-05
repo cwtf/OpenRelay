@@ -716,10 +716,14 @@ async function commentsById(
 async function fetchInbox(
   section: InboxSection,
   after?: string | null,
+  limit = 25,
 ): Promise<InboxResponse> {
   // mark=false: opening the inbox does not mark everything read.
   const data = await json(
-    "/message/" + section + ".json" + query({ mark: "false", after, limit: 25 }),
+    "/message/" +
+      section +
+      ".json" +
+      query({ mark: "false", after, limit: Math.min(100, Math.max(1, Math.round(limit))) }),
   );
   return { items: normalizeInbox(data?.data?.children), after: data?.data?.after ?? null };
 }

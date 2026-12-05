@@ -74,6 +74,23 @@ import { hasTerms } from "../../providers/commentQuery";
 import { toast } from "../lib/platform";
 import { useListing } from "../lib/useListing";
 import { searchProfile } from "../lib/profileSearch";
+import { useInboxSearch } from "../lib/inboxSearch";
+import { useHighlight } from "../lib/highlight";
+import {
+  INBOX_SCOPE_LABEL,
+  InboxAdvancedSheet,
+  InboxScopeSwitch,
+  SINCE_LABEL,
+  withInboxText,
+} from "../components/InboxSearch";
+import {
+  highlightWords,
+  inboxFilterCount,
+  newInboxSearch,
+  searchable,
+  type InboxScope,
+  type InboxSearch,
+} from "../../providers/inboxSearch";
 import { itemId as listingItemId, type SearchScope } from "../../providers/profileSearch";
 import { Avatar } from "./FeedScreen";
 
@@ -373,7 +390,7 @@ export const ProfileSearchScreen = ({ user }: { user: string }) => {
   return (
     <>
       <ProfileSearchHeader
-        user={user}
+        label={`Search ${site.userLabel(user)}`}
         draft={draft}
         onDraft={setDraft}
         onSubmit={() => run(current())}
@@ -440,16 +457,16 @@ const INBOX_SECTIONS: Choice<InboxSection>[] = [
   { value: "moderator/unread", label: "Mod Mail Unread", icon: "shield" },
 ];
 
-export const InboxScreen = () => {
+/**
+ * What an inbox entry can do (open, mark read, reply, delete, block), for
+ * the Inbox and its search. `update` changes the screen's loaded entries.
+ */
+function useInboxActions(update: (change: (items: InboxItem[]) => InboxItem[]) => void) {
   const nav = useNav();
-  const { prefs } = usePrefs();
-  const account = useAccount();
-  const [section, setSection] = useState<InboxSection>("inbox");
   const [open, setOpen] = useState<string | null>(null);
-  const list = useListing(section, (after) => fetchInbox(section, after));
 
   const setUnread = (id: string, unread: boolean) =>
-    list.update((items) =>
+    update((items) =>
       items.map((item) => (item.id === id ? { ...item, unread } : item)),
     );
   // Update at once, as Relay does; restore the old state if Reddit refuses.
@@ -510,7 +527,7 @@ export const InboxScreen = () => {
                   onConfirm={() =>
                     void attempt(() => runAction("del_msg", { id: item.id }), "Message deleted").then(
                       (ok) => {
-                        if (ok) list.update((items) => items.filter((i) => i.id !== item.id));
+                        if (ok) update((items) => items.filter((i) => i.id !== item.id));
                       },
                     )
                   }
@@ -547,6 +564,28 @@ export const InboxScreen = () => {
     },
   ];
 
+  /** One entry's card. */
+  const card = (item: InboxItem) => (
+    <MessageCard
+      key={item.id}
+      item={item}
+      expanded={open === item.id}
+      onToggle={() => toggle(item)}
+      onOpen={item.postId ? () => openContext(item) : undefined}
+      actions={actionsFor(item)}
+    />
+  );
+  return { card, setOpen };
+}
+
+export const InboxScreen = () => {
+  const nav = useNav();
+  const { prefs } = usePrefs();
+  const account = useAccount();
+  const [section, setSection] = useState<InboxSection>("inbox");
+  const list = useListing(section, (after) => fetchInbox(section, after));
+  const { card, setOpen } = useInboxActions(list.update);
+
   const sections = INBOX_SECTIONS.filter(
     (choice) =>
       (account?.isMod && site.features.moderation) || !choice.value.startsWith("moderator"),
@@ -571,19 +610,22 @@ export const InboxScreen = () => {
         title="Inbox"
         subtitle={labelOf(INBOX_SECTIONS, section)}
         onTitle={pickSection}
+        actions={
+          <button
+            type="button"
+            className="icon-btn"
+            data-ripple
+            aria-label="Search your inbox"
+            title="Search your inbox"
+            onClick={nav.openInboxSearch}
+          >
+            <Icon name="search" />
+          </button>
+        }
       />
       <div className="scroller">
         <div className="feed has-bottom-bar" data-layout={prefs.layout}>
-          {list.items.map((item) => (
-            <MessageCard
-              key={item.id}
-              item={item}
-              expanded={open === item.id}
-              onToggle={() => toggle(item)}
-              onOpen={item.postId ? () => openContext(item) : undefined}
-              actions={actionsFor(item)}
-            />
-          ))}
+          {list.items.map(card)}
           <ListFooter
             status={list.status}
             error={list.error}
@@ -613,6 +655,137 @@ export const InboxScreen = () => {
               ),
           },
         ]}
+      />
+    </>
+  );
+};
+
+// ------------------------------------------------------------- inbox search
+
+/**
+ * The inbox's entries that match a search, opened from the Inbox's search
+ * icon. Neither site searches an inbox, so it reads the inbox a few pages
+ * at a time and shows matches as they're found.
+ */
+export const InboxSearchScreen = () => {
+  const { prefs } = usePrefs();
+  const nav = useNav();
+  const [draft, setDraft] = useState("");
+  const [scope, setScope] = useState<InboxScope>("all");
+  const [search, setSearch] = useState<InboxSearch | null>(null);
+  const found = useInboxSearch(search, scope);
+  const { card, setOpen } = useInboxActions(found.update);
+  const results = useRef<HTMLDivElement>(null);
+  useHighlight(
+    results,
+    ".message-card .list-title, .message-card .list-body",
+    search ? highlightWords(search.query) : [],
+    found.items,
+  );
+
+  const clear = () => {
+    setDraft("");
+    setSearch(null);
+    setOpen(null);
+  };
+  const run = (next: InboxSearch) => {
+    if (!searchable(next)) return clear();
+    setOpen(null);
+    setSearch(next);
+    setDraft(next.query.all.join(" "));
+  };
+  const current = () => withInboxText(search ?? newInboxSearch(), draft);
+  const openAdvanced = () =>
+    nav.openSheet((onClosed) => (
+      <InboxAdvancedSheet initial={current()} onSearch={run} onClosed={onClosed} />
+    ));
+  const pickScope = (next: InboxScope) => {
+    setOpen(null);
+    setScope(next);
+  };
+  const searching = found.status === "searching";
+  const filters = [
+    INBOX_SCOPE_LABEL[scope],
+    ...(search?.unread ? ["Unread only"] : []),
+    ...(search && search.since !== "any" ? [SINCE_LABEL[search.since]] : []),
+  ];
+
+  return (
+    <>
+      <ProfileSearchHeader
+        label="Search your inbox"
+        draft={draft}
+        onDraft={setDraft}
+        onSubmit={() => run(current())}
+        onClear={clear}
+        filters={inboxFilterCount(search)}
+        onAdvanced={openAdvanced}
+      />
+      <div className="scroller">
+        <div className="feed has-bottom-bar" data-layout={prefs.layout} ref={results}>
+          <InboxScopeSwitch scope={scope} onScope={pickScope} />
+          <div className="search-scope" role="status">
+            {filters.join(" · ")}
+            {search
+              ? ` · ${plural(found.items.length, "match", "matches")} in ${plural(found.searched, "item")} searched`
+              : ""}
+          </div>
+          {search ? (
+            <>
+              {found.items.map(card)}
+              <div className="inbox-search-foot">
+                {searching ? (
+                  <div className="feed-state">
+                    <div className="spinner" aria-hidden />
+                    <span>
+                      {found.searched
+                        ? `Searching… ${plural(found.searched, "item")} read`
+                        : "Searching your inbox…"}
+                    </span>
+                  </div>
+                ) : found.status === "error" ? (
+                  <div className="feed-state">
+                    <span>{found.error}</span>
+                    <button type="button" className="btn is-tonal" onClick={found.older}>
+                      Try again
+                    </button>
+                  </div>
+                ) : found.after ? (
+                  <div className="feed-state">
+                    {found.items.length ? null : <span>Nothing found in your newest items.</span>}
+                    <button type="button" className="btn is-tonal" onClick={found.older}>
+                      Search older
+                    </button>
+                  </div>
+                ) : (
+                  <div className="feed-state">
+                    <span>
+                      {found.items.length
+                        ? `That’s everything ${site.name} lists.`
+                        : "Nothing in your inbox matches this search."}
+                    </span>
+                  </div>
+                )}
+                {site.name === "Reddit" ? (
+                  <p className="inbox-search-note">
+                    Reddit lists about your newest 1,000 items in each section, so older ones can't
+                    be searched.
+                  </p>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <div className="feed-state">
+              <span>
+                Type words to search your inbox, or use Advanced search for a sender, a community,
+                unread items or a date.
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+      <BottomBar
+        actions={search ? [{ icon: "refresh", label: "Refresh", onClick: found.refresh }] : []}
       />
     </>
   );

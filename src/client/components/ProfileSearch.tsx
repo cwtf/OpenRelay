@@ -89,11 +89,11 @@ const SORTS: { value: ProfileSearchSort; label: string }[] = [
 ];
 
 /**
- * The comment search screen's app bar: back, the search box (focused when the
+ * A search screen's app bar (a profile's, the inbox's): back, the search box (focused when the
  * screen opens), and the Advanced button with how many filters are on.
  */
 export const ProfileSearchHeader = ({
-  user,
+  label,
   draft,
   onDraft,
   onSubmit,
@@ -101,7 +101,8 @@ export const ProfileSearchHeader = ({
   filters,
   onAdvanced,
 }: {
-  user: string;
+  /** What the box searches, such as "Search u/name". */
+  label: string;
   draft: string;
   onDraft: (text: string) => void;
   onSubmit: () => void;
@@ -116,7 +117,6 @@ export const ProfileSearchHeader = ({
     const timer = window.setTimeout(() => input.current?.focus(), 340);
     return () => window.clearTimeout(timer);
   }, []);
-  const label = `Search ${site.userLabel(user)}`;
   return (
     <header className="appbar is-static is-raised">
       <button type="button" className="icon-btn" data-ripple aria-label="Back" onClick={nav.back}>

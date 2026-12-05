@@ -168,9 +168,11 @@ export type ReaderProvider = {
    * comment's `postId` lets the site look it up on its post's page.
    */
   fetchItemsById?(refs: { id: string; postId?: string }[]): Promise<ListingItem[]>;
+  /** `limit`: items per page, for the inbox search (the site caps it). */
   fetchInbox(
     section: InboxSection,
     after?: string | null,
+    limit?: number,
   ): Promise<InboxResponse>;
   fetchModListing(
     sub: string,

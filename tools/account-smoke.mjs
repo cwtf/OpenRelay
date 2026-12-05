@@ -58,6 +58,22 @@ const listing = (children) => ({ kind: "Listing", data: { after: null, children 
 /** Refuse the feed's JSON, as Reddit sometimes does mid-session. */
 let refuseFeed = false;
 const htmlPieces = [];
+// The inbox as the inbox search reads it: four pages, newest first.
+const inboxSearchReads = [];
+const inboxEntry = (id, kind, data) => ({
+  kind,
+  data: { name: id, dest: "fixture_user", new: false, created_utc: Math.floor(Date.now() / 1000) - 3600, ...data },
+});
+const inboxBob = inboxEntry("t4_s2", "t4", { subject: "Question", body: "Is the milk fresh?", author: "bob", new: true });
+const inboxPages = {
+  "": [[
+    inboxEntry("t4_s0", "t4", { subject: "Hello there", body: "Nothing to see", author: "spez" }),
+    inboxEntry("t1_s1", "t1", { type: "comment_reply", link_title: "Oat milk thread", subreddit: "test", body: "Scald it first", author: "carol", context: "/r/test/comments/p1/x/s1/?context=3" }),
+  ], "t1_s1"],
+  t1_s1: [[inboxBob], "t4_s2"],
+  t4_s2: [[inboxEntry("t4_s3", "t4", { subject: "Tea", body: "Unrelated", author: "dan" })], "t4_s3"],
+  t4_s3: [[inboxEntry("t1_s4", "t1", { type: "username_mention", link_title: "Breakfast", subreddit: "food", body: "u/fixture_user knows milk", author: "erin" })], null],
+};
 // Reddit's context view for the inbox reply r1: a long parent, then r1.
 const threadWithReply = comment("c0", Array.from({ length: 80 }, (_, i) => "Parent line " + i).join("\n\n"), {
   replies: listing([comment("r1", "A reply to you", { author: "carol", parent_id: "t1_c0" })]),
@@ -208,6 +224,17 @@ await context.route(/^https:\/\/www\.reddit\.com\//, async (route) => {
       contentType: "application/json",
       body: JSON.stringify(listing([post("img1", "My image post", { created_utc: Math.floor(Date.now() / 1000) })])),
     });
+  // The inbox search reads 100 at a time, page after page.
+  if (/^\/message\/\w+\.json$/.test(url.pathname) && url.searchParams.get("limit") === "100") {
+    inboxSearchReads.push(url);
+    const after = url.searchParams.get("after") ?? "";
+    const pages = url.pathname === "/message/unread.json" ? { "": [[inboxBob], null] } : inboxPages;
+    const [children, next] = pages[after] ?? [[], null];
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ kind: "Listing", data: { after: next, children } }),
+    });
+  }
   if (url.pathname.startsWith("/svc/shreddit/")) htmlPieces.push(url.pathname);
   if (refuseFeed && url.pathname === "/r/test/hot.json")
     return route.fulfill({ status: 403, contentType: "text/html", body: "<p>blocked</p>" });
@@ -471,6 +498,52 @@ try {
   await back(); // Inbox -> feed
   assert.equal(await app.locator(".screen.is-feed.is-covered").count(), 0);
 
+  // Inbox search: the header's search icon reads the inbox 100 at a time
+  // (never marking it read), three pages a run, and shows what matches.
+  await drawer("Inbox");
+  await top().getByRole("button", { name: "Search your inbox" }).click();
+  await settle();
+  assert.deepEqual(await top().locator(".bottom-bar .bar-btn span").allTextContents(), ["Original"]);
+  const inboxBox = top().getByRole("searchbox", { name: "Search your inbox" });
+  await inboxBox.fill("milk");
+  await inboxBox.press("Enter");
+  await top().getByRole("button", { name: "Search older" }).waitFor();
+  assert.deepEqual(
+    inboxSearchReads.map((url) => [url.pathname, url.searchParams.get("after"), url.searchParams.get("mark")]),
+    [["/message/inbox.json", null, "false"], ["/message/inbox.json", "t1_s1", "false"], ["/message/inbox.json", "t4_s2", "false"]],
+  );
+  assert.deepEqual(await top().locator(".message-card").evaluateAll((cards) => cards.map((card) => card.dataset.mid)), ["t1_s1", "t4_s2"]);
+  await top().getByText("Inbox · 2 matches in 4 items searched").waitFor();
+  assert.ok(await app.evaluate(() => (CSS.highlights?.get("openrelay-search")?.size ?? 1) > 0));
+  await settle();
+  await page.screenshot({ path: resolve(out, "account-inbox-search.png") });
+  await top().getByRole("button", { name: "Search older" }).click();
+  await top().getByText("That’s everything Reddit lists.").waitFor();
+  assert.equal(inboxSearchReads.at(-1).searchParams.get("after"), "t4_s3");
+  assert.equal(await top().locator(".message-card").count(), 3);
+  // The switch searches again, keeping only replies.
+  await top().getByRole("radio", { name: "Replies" }).click();
+  await top().getByText("Replies · 1 match in 4 items searched").waitFor();
+  assert.deepEqual(await top().locator(".message-card").evaluateAll((cards) => cards.map((card) => card.dataset.mid)), ["t1_s1"]);
+  // Advanced: a sender and unread only read the unread section.
+  await top().getByRole("radio", { name: "All" }).click();
+  await top().getByRole("button", { name: "Advanced search" }).click();
+  await app.getByRole("textbox", { name: "From" }).fill("u/bob");
+  await app.getByRole("switch", { name: "Unread only" }).click();
+  await app.locator(".advanced-search").getByRole("button", { name: "Search" }).click();
+  await top().getByRole("button", { name: "Advanced search, 2 filters on" }).waitFor();
+  await top().getByText("Inbox · Unread only · 1 match in 1 item searched").waitFor();
+  assert.equal(inboxSearchReads.at(-1).pathname, "/message/unread.json");
+  await settle();
+  await page.screenshot({ path: resolve(out, "account-inbox-search-advanced.png") });
+  // Found entries act as in the Inbox: opening one marks it read.
+  await top().locator('[data-mid="t4_s2"]').getByText("Is the milk fresh?").click();
+  await top().locator('[data-mid="t4_s2"] .action-strip').waitFor();
+  assert.deepEqual(lastWrite(), { path: "/api/read_message", body: { id: "t4_s2", uh: "fixturemodhash1", api_type: "json" } });
+  await settle();
+  await back(); // Inbox search -> Inbox
+  await back(); // Inbox -> feed
+
   // Moderator: queue with reports and approve/remove/spam/ignore actions.
   await drawer("Moderator");
   await top().getByText("Reported comment").waitFor();
@@ -598,7 +671,7 @@ try {
   assert.equal(context.pages().length, 2); // No tabs opened for these screens.
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: in-reader Profile (sections, karma, follows Layout, search of posts and comments from the header's search icon (Reddit's post and comment searches merged, the All / Posts / Comments switch, the Advanced sheet) and more from Arctic Shift only when pressed), User (friend, message), Compose, Inbox (read, reply, read all, swipe actions, tapping a reply opens its context scrolled to the comment, from JSON even after the session fell back to Reddit's HTML), Moderator (reports, approve), Friends (remove), New Post (rules, options, submit; an image in the body as richtext, an image post, a gallery); writes only to /api/*.",
+    "PASS: in-reader Profile (sections, karma, follows Layout, search of posts and comments from the header's search icon (Reddit's post and comment searches merged, the All / Posts / Comments switch, the Advanced sheet) and more from Arctic Shift only when pressed), User (friend, message), Compose, Inbox (read, reply, read all, swipe actions, search from the header's search icon: read 100 at a time without marking read, three pages a run then Search older, the section switch, the Advanced sheet's sender and unread only, tapping a reply opens its context scrolled to the comment, from JSON even after the session fell back to Reddit's HTML), Moderator (reports, approve), Friends (remove), New Post (rules, options, submit; an image in the body as richtext, an image post, a gallery); writes only to /api/*.",
   );
 } finally {
   await context.close();

@@ -326,9 +326,14 @@ let me: Promise<Account | null> | null = null;
  * apart; the mixed sections take a page of each. Read with `unread_only`,
  * so nothing is marked read by opening it.
  */
-async function fetchInbox(section: InboxSection, after?: string | null): Promise<InboxResponse> {
+async function fetchInbox(
+  section: InboxSection,
+  after?: string | null,
+  pageSize = 20,
+): Promise<InboxResponse> {
   const page = Number(after) || 1;
-  const limit = 20;
+  // Lemmy allows 50 a page.
+  const limit = Math.min(50, Math.max(1, Math.round(pageSize)));
   const unread_only = section === "unread" ? "true" : "false";
   const params = query({ sort: "New", unread_only, page, limit });
   const wants = {
