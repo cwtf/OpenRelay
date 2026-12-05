@@ -19,7 +19,7 @@ import { Icon } from "../components/Icon";
 import {
   AdvancedSearchSheet,
   ArchiveCommentSearch,
-  CommentSearchBar,
+  CommentSearchHeader,
   boxText,
   newSearch,
   searchFilterCount,
@@ -160,45 +160,8 @@ export const ProfileScreen = ({ user }: { user: string }) => {
   const [section, setSection] = useState<ProfileSection>("overview");
   const [sort, setSort] = useState<ProfileSort>("new");
   const [time, setTime] = useState<Timeframe>("all");
-  // Searching the profile's comments: the box's text, and the search it ran.
-  const [draft, setDraft] = useState("");
-  const [search, setSearch] = useState<CommentSearch | null>(null);
-  const searching = section === "comments" && search !== null;
-  const searchKey = search ? JSON.stringify(search) : "";
-  const list = useListing(
-    searching ? `${user}:search:${searchKey}` : `${user}:${section}:${sort}:${time}`,
-    (after) =>
-      searching
-        ? searchUserComments(user, search.query, search.sort, after)
-        : fetchUserListing(user, section, sort, time, after),
-  );
-  // Reddit's comment search sorts by relevance, newest or top.
-  const searchSort: CommentSearchSort = sort === "new" || sort === "top" ? sort : "relevance";
-  const clearSearch = () => {
-    setDraft("");
-    setSearch(null);
-  };
-  useEffect(clearSearch, [user, section]);
-  const runSearch = (next: CommentSearch) => {
-    if (!hasTerms(next.query)) return clearSearch();
-    setSearch(next);
-    setDraft(boxText(next));
-  };
-  const openAdvanced = () =>
-    nav.openSheet((onClosed) => (
-      <AdvancedSearchSheet
-        user={user}
-        initial={withTypedText(search ?? newSearch(searchSort), draft)}
-        onSearch={runSearch}
-        onClosed={onClosed}
-      />
-    ));
-  const shown = useMemo(
-    () =>
-      new Set(
-        list.items.flatMap((item) => (item.type === "comment" ? [item.comment.id] : [])),
-      ),
-    [list.items],
+  const list = useListing(`${user}:${section}:${sort}:${time}`, (after) =>
+    fetchUserListing(user, section, sort, time, after),
   );
 
   const loadAbout = useCallback(() => {
@@ -291,6 +254,18 @@ export const ProfileScreen = ({ user }: { user: string }) => {
         title={`${site.userLabel(user)}`}
         subtitle={`${labelOf(PROFILE_SECTIONS, section)} · ${sortText}`}
         onTitle={pickSection}
+        actions={
+          <button
+            type="button"
+            className="icon-btn"
+            data-ripple
+            aria-label={`Search ${site.userLabel(user)}'s comments`}
+            title="Search comments"
+            onClick={() => nav.openProfileSearch(user)}
+          >
+            <Icon name="search" />
+          </button>
+        }
       />
       <div className="scroller">
         <div className="feed has-bottom-bar" data-layout={prefs.layout}>
@@ -312,17 +287,6 @@ export const ProfileScreen = ({ user }: { user: string }) => {
               )}
             </div>
           </div>
-          {section === "comments" ? (
-            <CommentSearchBar
-              user={user}
-              draft={draft}
-              onDraft={setDraft}
-              onSubmit={() => runSearch(withTypedText(search ?? newSearch(searchSort), draft))}
-              onClear={clearSearch}
-              filters={searchFilterCount(search)}
-              onAdvanced={openAdvanced}
-            />
-          ) : null}
           <ListingRows items={list.items} />
           <ListFooter
             status={list.status}
@@ -331,15 +295,8 @@ export const ProfileScreen = ({ user }: { user: string }) => {
             hasMore={Boolean(list.after)}
             onMore={list.more}
             onRetry={list.reload}
-            empty={
-              searching
-                ? `${site.name} found no comments for this search.`
-                : `Nothing in ${labelOf(PROFILE_SECTIONS, section)} yet.`
-            }
+            empty={`Nothing in ${labelOf(PROFILE_SECTIONS, section)} yet.`}
           />
-          {searching && site.features.archive && list.status !== "loading" && !list.after ? (
-            <ArchiveCommentSearch key={searchKey} user={user} search={search} shown={shown} />
-          ) : null}
         </div>
       </div>
       <BottomBar
@@ -353,6 +310,106 @@ export const ProfileScreen = ({ user }: { user: string }) => {
                 label: "Send Message",
                 onClick: () => nav.openCompose({ to: user }),
               }
+        }
+      />
+    </>
+  );
+};
+
+// ----------------------------------------------------------- comment search
+
+const SEARCH_SORT_LABEL: Record<CommentSearchSort, string> = {
+  relevance: "Relevance",
+  new: "New",
+  top: "Top",
+};
+
+/**
+ * A profile's comments that match a search, opened from the profile's search
+ * icon: its own screen, so back closes it like any other.
+ */
+export const ProfileSearchScreen = ({ user }: { user: string }) => {
+  const nav = useNav();
+  const { prefs } = usePrefs();
+  // The box's text, and the search it ran (none until one is run).
+  const [draft, setDraft] = useState("");
+  const [search, setSearch] = useState<CommentSearch | null>(null);
+  const searchKey = search ? JSON.stringify(search) : "";
+  const list = useListing(`${user}:search:${searchKey}`, (after) =>
+    search
+      ? searchUserComments(user, search.query, search.sort, after)
+      : Promise.resolve({ items: [], after: null }),
+  );
+  const clear = () => {
+    setDraft("");
+    setSearch(null);
+  };
+  const run = (next: CommentSearch) => {
+    if (!hasTerms(next.query)) return clear();
+    setSearch(next);
+    setDraft(boxText(next));
+  };
+  const current = () => withTypedText(search ?? newSearch("new"), draft);
+  const openAdvanced = () =>
+    nav.openSheet((onClosed) => (
+      <AdvancedSearchSheet user={user} initial={current()} onSearch={run} onClosed={onClosed} />
+    ));
+  const shown = useMemo(
+    () =>
+      new Set(
+        list.items.flatMap((item) => (item.type === "comment" ? [item.comment.id] : [])),
+      ),
+    [list.items],
+  );
+
+  return (
+    <>
+      <CommentSearchHeader
+        user={user}
+        draft={draft}
+        onDraft={setDraft}
+        onSubmit={() => run(current())}
+        onClear={clear}
+        filters={searchFilterCount(search)}
+        onAdvanced={openAdvanced}
+      />
+      <div className="scroller">
+        <div className="feed has-bottom-bar" data-layout={prefs.layout}>
+          <div className="search-scope">
+            Comments by {site.userLabel(user)}
+            {search ? ` · ${SEARCH_SORT_LABEL[search.sort]}` : ""}
+          </div>
+          {search ? (
+            <>
+              <ListingRows items={list.items} />
+              <ListFooter
+                status={list.status}
+                error={list.error}
+                count={list.items.length}
+                hasMore={Boolean(list.after)}
+                onMore={list.more}
+                onRetry={list.reload}
+                empty={`${site.name} found no comments for this search.`}
+              />
+              {site.features.archive && list.status !== "loading" && !list.after ? (
+                <ArchiveCommentSearch key={searchKey} user={user} search={search} shown={shown} />
+              ) : null}
+            </>
+          ) : (
+            <div className="feed-state">
+              <span>
+                Type words to search {site.userLabel(user)}'s comments, or use Advanced search
+                for phrases, communities and words to leave out.
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+      <BottomBar
+        actions={
+          search
+            ? [{ icon: "refresh", label: "Refresh", onClick: list.reload }]
+            : []
         }
       />
     </>

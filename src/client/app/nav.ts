@@ -47,6 +47,8 @@ export type Nav = {
   openSearch: () => void;
   /** Account screens, after Relay's drawer destinations. */
   openProfile: (user: string) => void;
+  /** Searching a profile's comments, from its header's search icon. */
+  openProfileSearch: (user: string) => void;
   openInbox: () => void;
   openModerator: () => void;
   openFriends: () => void;

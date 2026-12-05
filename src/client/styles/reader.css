@@ -4836,15 +4836,12 @@ button.appbar-title {
   }
 }
 
-/* Searching a profile's comments: the box with its Advanced button, the
-   Advanced sheet, and Arctic Shift's finds under Reddit's results. */
-.comment-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  background: var(--surface);
-  border-top: 1px solid var(--outline);
+/* Searching a profile's comments: the search screen's box with its Advanced
+   button, the Advanced sheet, and Arctic Shift's finds under Reddit's results. */
+.search-scope {
+  padding: 10px 16px;
+  color: var(--text-2);
+  font-size: 13px;
 }
 
 .comment-search-box {
@@ -4854,7 +4851,7 @@ button.appbar-title {
   align-items: center;
   gap: 8px;
   height: 40px;
-  padding: 0 4px 0 14px;
+  padding: 0 4px 0 16px;
   border-radius: 20px;
   background: var(--surface-2);
   color: var(--text-2);

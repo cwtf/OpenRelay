@@ -273,11 +273,17 @@ try {
   await top().getByText("A saved post").waitFor();
   assert.match(await top().locator(".appbar-title .sub").textContent(), /^Saved · New/);
 
-  // Comments: a keyword search through new Reddit's comment search, the
-  // Advanced sheet, then more from Arctic Shift.
-  await bar("Section").click();
-  await app.getByRole("button", { name: "Comments", exact: true }).click();
+  // The header's search icon: a keyword search of the profile's comments
+  // through new Reddit's comment search, the Advanced sheet, then more from
+  // Arctic Shift. Back returns to the profile as it was.
+  await top().getByRole("button", { name: "Search u/fixture_user's comments" }).click();
+  await settle();
   const searchBox = top().getByRole("searchbox");
+  await top().getByText("Comments by u/fixture_user").waitFor();
+  assert.deepEqual(
+    await top().locator(".bottom-bar .bar-btn span").allTextContents(),
+    ["Original"],
+  );
   await searchBox.fill("milk");
   await searchBox.press("Enter");
   await top().getByText("Long ID milk").waitFor();
@@ -314,8 +320,12 @@ try {
   assert.equal(await top().getByText("Oat milk in teh").count(), 1);
   await top().getByText("Reddit no longer shows this text").waitFor();
   await top().getByText("That's everything Arctic Shift found.").waitFor();
+  await top().getByText("Comments by u/fixture_user · New").waitFor();
   await settle();
   await page.screenshot({ path: resolve(out, "account-comment-search.png") });
+  await back(); // Search -> profile, still on Saved.
+  await top().getByText("A saved post").waitFor();
+  assert.match(await top().locator(".appbar-title .sub").textContent(), /^Saved · New/);
   await back();
 
   // Profile posts follow the Layout setting: cards by default, then List.
@@ -567,7 +577,7 @@ try {
   assert.equal(context.pages().length, 2); // No tabs opened for these screens.
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: in-reader Profile (sections, karma, follows Layout, comment search through new Reddit's comment search with the Advanced sheet and more from Arctic Shift only when pressed), User (friend, message), Compose, Inbox (read, reply, read all, swipe actions, tapping a reply opens its context scrolled to the comment, from JSON even after the session fell back to Reddit's HTML), Moderator (reports, approve), Friends (remove), New Post (rules, options, submit; an image in the body as richtext, an image post, a gallery); writes only to /api/*.",
+    "PASS: in-reader Profile (sections, karma, follows Layout, comment search from the header's search icon through new Reddit's comment search with the Advanced sheet and more from Arctic Shift only when pressed), User (friend, message), Compose, Inbox (read, reply, read all, swipe actions, tapping a reply opens its context scrolled to the comment, from JSON even after the session fell back to Reddit's HTML), Moderator (reports, approve), Friends (remove), New Post (rules, options, submit; an image in the body as richtext, an image post, a gallery); writes only to /api/*.",
   );
 } finally {
   await context.close();

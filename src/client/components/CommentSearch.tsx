@@ -1,8 +1,8 @@
-// Searching a profile's comments: the search box, the Advanced sheet that
-// builds the search for you, and the "Search more on Arctic Shift" section
-// under Reddit's results.
+// Searching a profile's comments (its header's search icon): the search
+// screen's app bar, the Advanced sheet that builds the search for you, and
+// the "Search more on Arctic Shift" section under Reddit's results.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   emptyQuery,
   fieldCommunity,
@@ -24,6 +24,7 @@ import {
   type ArchiveRange,
   type ArchivedResult,
 } from "../lib/archive";
+import { useNav } from "../app/nav";
 import { fetchCommentsById, site } from "../lib/api";
 import { Icon } from "./Icon";
 import { CommentCard, ReaderMarkdown } from "./ListingCards";
@@ -75,8 +76,11 @@ const SORTS: { value: CommentSearchSort; label: string }[] = [
   { value: "top", label: "Top" },
 ];
 
-/** The box over a profile's comments, with its Advanced button. */
-export const CommentSearchBar = ({
+/**
+ * The comment search screen's app bar: back, the search box (focused when the
+ * screen opens), and the Advanced button with how many filters are on.
+ */
+export const CommentSearchHeader = ({
   user,
   draft,
   onDraft,
@@ -93,9 +97,19 @@ export const CommentSearchBar = ({
   filters: number;
   onAdvanced: () => void;
 }) => {
+  const nav = useNav();
   const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    // After the screen's slide-in, as the post search does.
+    const timer = window.setTimeout(() => input.current?.focus(), 340);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const label = `Search ${site.userLabel(user)}'s comments`;
   return (
-    <div className="comment-search">
+    <header className="appbar is-static is-raised">
+      <button type="button" className="icon-btn" data-ripple aria-label="Back" onClick={nav.back}>
+        <Icon name="back" />
+      </button>
       <form
         className="comment-search-box"
         role="search"
@@ -105,13 +119,12 @@ export const CommentSearchBar = ({
           onSubmit();
         }}
       >
-        <Icon name="search" size={18} />
         <input
           ref={input}
           type="search"
           enterKeyHint="search"
-          placeholder={`Search ${site.userLabel(user)}'s comments`}
-          aria-label={`Search ${site.userLabel(user)}'s comments`}
+          placeholder={label}
+          aria-label={label}
           value={draft}
           maxLength={500}
           onChange={(event) => onDraft(event.target.value)}
@@ -133,13 +146,18 @@ export const CommentSearchBar = ({
       <button
         type="button"
         className={`icon-btn comment-search-advanced${filters ? " is-active" : ""}`}
-        aria-label={filters ? `Advanced search, ${filters} filter${filters === 1 ? "" : "s"} on` : "Advanced search"}
+        data-ripple
+        aria-label={
+          filters
+            ? `Advanced search, ${filters} filter${filters === 1 ? "" : "s"} on`
+            : "Advanced search"
+        }
         onClick={onAdvanced}
       >
         <Icon name="tune" />
         {filters ? <span className="comment-search-count">{filters}</span> : null}
       </button>
-    </div>
+    </header>
   );
 };
 

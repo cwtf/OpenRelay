@@ -47,6 +47,7 @@ import {
   InboxScreen,
   ModeratorScreen,
   ProfileScreen,
+  ProfileSearchScreen,
   SubmitScreen,
 } from "../screens/AccountScreens";
 import {
@@ -82,6 +83,7 @@ type Route =
     }
   | { kind: "search"; sub: string }
   | { kind: "profile"; user: string }
+  | { kind: "profile-search"; user: string }
   | { kind: "inbox" }
   | { kind: "moderator" }
   | { kind: "friends" }
@@ -112,6 +114,7 @@ const bySeq = (a: Entry, b: Entry) => seq(a) - seq(b);
 const LIST_ROUTES = new Set<Route["kind"]>([
   "search",
   "profile",
+  "profile-search",
   "inbox",
   "moderator",
   "friends",
@@ -611,6 +614,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
         if (!leftForInstance(isLemmyName(user), () => lemmyActorUrl("u", user)))
           push({ kind: "profile", user });
       },
+      openProfileSearch: (user) => push({ kind: "profile-search", user }),
       openInbox: () => push({ kind: "inbox" }),
       openModerator: () => push({ kind: "moderator" }),
       openFriends: () => push({ kind: "friends" }),
@@ -734,6 +738,8 @@ const Reader = ({ init }: { init: InitResponse }) => {
                 <SearchScreen sub={entry.route.sub} />
               ) : entry.route.kind === "profile" ? (
                 <ProfileScreen user={entry.route.user} />
+              ) : entry.route.kind === "profile-search" ? (
+                <ProfileSearchScreen user={entry.route.user} />
               ) : entry.route.kind === "inbox" ? (
                 <InboxScreen />
               ) : entry.route.kind === "moderator" ? (
