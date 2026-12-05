@@ -418,6 +418,7 @@ try {
   // read by the reader signed out, under Lemmy's names.
   await app.getByText("Which distro for an old laptop?").first().waitFor();
   assert.ok(await app.getByText("A Reddit post").count());
+  await app.getByText("Your Reddit feed + lemmy.world", { exact: true }).waitFor();
   assert.ok(await app.getByText("c/linux@lemmy.ml").count());
   assert.ok(await app.getByText("@poster@lemmy.ml").count());
   assert.ok(readerReads.length);

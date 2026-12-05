@@ -48,6 +48,17 @@ const HYBRID_FEED = "Home";
 export const isHybridFeed = (sub: string): boolean =>
   sub === HYBRID_FEED && hybridMode();
 
+/**
+ * The hybrid feed's header title: Reddit's feed and the instances mixed
+ * into it, named while there are few enough to read.
+ */
+export function hybridTitle(): string {
+  const hosts = instances();
+  return `Your Reddit feed + ${
+    hosts.length <= 2 ? hosts.join(" + ") : `${hosts.length} Lemmy instances`
+  }`;
+}
+
 const LEMMY_ID = /^t[13]_(\d{1,12})_([a-z0-9]{1,8})$/;
 
 /** Whether `id` is a Lemmy post or comment's, in whichever tab. */

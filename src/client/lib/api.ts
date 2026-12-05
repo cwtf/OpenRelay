@@ -13,6 +13,7 @@ import type { ReaderProvider } from "../../providers/types";
 import {
   fetchHybridFeed,
   hybridReads,
+  hybridTitle,
   isHybridFeed,
   isLemmyId,
   isLemmyItem,
@@ -81,7 +82,9 @@ export const fetchContext: ReaderProvider["fetchContext"] = (id, ...rest) =>
 export const fetchReplies: ReaderProvider["fetchReplies"] = (post, ...rest) =>
   (isLemmyItem(post) ? hybridReads : provider).fetchReplies(post, ...rest);
 export const fetchAbout: ReaderProvider["fetchAbout"] = (sub) =>
-  (isLemmyName(sub) ? hybridReads : provider).fetchAbout(sub);
+  isHybridFeed(sub)
+    ? Promise.resolve({ about: { name: sub, title: hybridTitle(), nsfw: false } })
+    : (isLemmyName(sub) ? hybridReads : provider).fetchAbout(sub);
 export const fetchRules: ReaderProvider["fetchRules"] = (sub) =>
   (isLemmyName(sub) ? hybridReads : provider).fetchRules(sub);
 export const fetchModerators: ReaderProvider["fetchModerators"] = (sub) =>
