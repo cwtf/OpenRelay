@@ -13,7 +13,9 @@ import type {
   SubredditRule,
   UserAbout,
   CommentNode,
+  CommentSearchSort,
   CommentSort,
+  ListingComment,
   Community,
   FeedResponse,
   FeedSort,
@@ -36,6 +38,7 @@ import {
   normalizeFriends,
   normalizeInbox,
   normalizeListing,
+  normalizeListingComment,
   normalizeModerators,
   normalizeRules,
   normalizeUserAbout,
@@ -43,7 +46,14 @@ import {
   normalizePost,
   parseRoute,
 } from "./reddit";
-import { searchPagePath, type SearchPage } from "./search";
+import {
+  commentSearchPath,
+  searchPagePath,
+  type CommentResult,
+  type CommentSearchPage,
+  type SearchPage,
+} from "./search";
+import { redditQuery, type CommentQuery } from "../commentQuery";
 import {
   commentsPath,
   feedPagePath,
@@ -598,6 +608,101 @@ async function fetchUserListing(
   );
   return { items: normalizeListing(data?.data?.children), after: data?.data?.after ?? null };
 }
+/**
+ * One user's comments that match a search, from new Reddit's comment search
+ * (`/search.json` gives only posts). The page gives the comments' IDs and
+ * posts; the comments themselves come from `/api/info`, in the page's order.
+ * A cursor is the path of the next page.
+ */
+async function searchUserComments(
+  name: string,
+  search: CommentQuery,
+  sort: CommentSearchSort,
+  after?: string | null,
+): Promise<ListingResponse> {
+  const path = after?.startsWith("/") ? after : commentSearchPath(redditQuery(name, search), sort);
+  const page = await bridge<CommentSearchPage>("search-page", path, { kind: "comments" });
+  // A content script from before comment search reads the page for posts.
+  if (!Array.isArray(page?.comments))
+    throw new ApiFailure(
+      "OpenRelay was updated. Reload it in chrome://extensions, then refresh this Reddit tab.",
+    );
+  if (!page.comments.length) return { items: [], after: null };
+  const found = new Map(
+    (await commentsById(page.comments.map((result) => result.id), page.comments)).map(
+      (comment) => [comment.id, comment],
+    ),
+  );
+  if (!found.size)
+    throw new ApiFailure("Reddit found comments but would not load them. Try Original Reddit.");
+  const items = page.comments.flatMap((result) => {
+    const comment = found.get(result.id);
+    return comment
+      ? [
+          {
+            type: "comment" as const,
+            comment: {
+              ...comment,
+              postTitle: comment.postTitle || result.postTitle,
+              subreddit: comment.subreddit || result.subreddit,
+            },
+          },
+        ]
+      : [];
+  });
+  return { items, after: page.next && page.next !== path ? page.next : null };
+}
+/**
+ * Comments by fullname: one `/api/info` call, then each missing one from its
+ * post's page (some old comments' long IDs aren't found by `/api/info`).
+ * `/api/info` has no post titles, so those come from `known` when given.
+ */
+async function commentsById(
+  ids: string[],
+  known: CommentResult[] = [],
+): Promise<ListingComment[]> {
+  const comments: ListingComment[] = [];
+  if (!infoBlocked)
+    try {
+      for (let i = 0; i < ids.length; i += 100) {
+        const data = await json("/api/info.json" + query({ id: ids.slice(i, i + 100).join(",") }));
+        for (const item of normalizeListing(data?.data?.children))
+          if (item.type === "comment") comments.push(item.comment);
+      }
+    } catch {
+      infoBlocked = true;
+    }
+  const missing = ids.filter((id) => !comments.some((comment) => comment.id === id));
+  const posts = new Map(known.map((result) => [result.id, result.postId]));
+  for (let i = 0; i < missing.length; i += 5)
+    for (const comment of await Promise.all(
+      missing.slice(i, i + 5).map(async (id) => {
+        const post = posts.get(id);
+        if (!post) return undefined;
+        try {
+          const data = await json(
+            "/comments/" +
+              post.replace(/^t3_/, "") +
+              ".json" +
+              query({ comment: id.replace(/^t1_/, ""), context: 0, limit: 1, depth: 1 }),
+          );
+          const raw = data?.[1]?.data?.children?.find(
+            (child: any) =>
+              child?.kind === "t1" && (child.data?.name === id || "t1_" + child.data?.id === id),
+          )?.data;
+          if (!raw) return undefined;
+          return {
+            ...normalizeListingComment(raw),
+            postTitle: String(data?.[0]?.data?.children?.[0]?.data?.title ?? ""),
+          };
+        } catch {
+          return undefined;
+        }
+      }),
+    ))
+      if (comment) comments.push(comment);
+  return comments;
+}
 async function fetchInbox(
   section: InboxSection,
   after?: string | null,
@@ -751,6 +856,8 @@ export const redditReader: ReaderProvider = {
   fetchAccount,
   fetchUserAbout,
   fetchUserListing,
+  searchUserComments,
+  fetchCommentsById: (ids) => commentsById(ids),
   fetchInbox,
   fetchModListing,
   searchCommunities,

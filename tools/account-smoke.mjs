@@ -28,6 +28,8 @@ await context.addCookies([
 const errors = [];
 const writes = [];
 const uploads = [];
+const commentSearches = [];
+const archiveRequests = [];
 // 1x1 PNG, picked as a post's images.
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -88,9 +90,68 @@ await context.route(/^https:\/\/reddit-uploaded-media\.s3-accelerate\.amazonaws\
     body: "",
   });
 });
+// Arctic Shift, for "Search more on Arctic Shift" under a comment search.
+await context.route(/^https:\/\/arctic-shift\.photon-reddit\.com\//, async (route) => {
+  const request = route.request();
+  const url = new URL(request.url());
+  archiveRequests.push({ url, headers: await request.allHeaders() });
+  return route.fulfill({
+    contentType: "application/json",
+    headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify({
+      data:
+        url.pathname === "/api/comments/search"
+          ? [
+              // Reddit's search already listed this one.
+              { id: "k1", author: "fixture_user", body: "Oat milk in teh", link_id: "t3_p9", subreddit: "test", score: 1, created_utc: 1600000000 },
+              { id: "k3", author: "fixture_user", body: "Old milk story", link_id: "t3_p9", subreddit: "test", score: 3, created_utc: 1500000000 },
+            ]
+          : [{ id: "p9", title: "Milk thread" }],
+    }),
+  });
+});
+/** New Reddit's comment search results, as its page renders them (trimmed). */
+const commentResultsPage = (ids) =>
+  ids
+    .map((id) => {
+      const context = JSON.stringify({
+        action_info: { position: 0, type: "comment" },
+        comment: { id, parent_id: "t3_p9", post_id: "t3_p9" },
+        post: { id: "t3_p9", title: "Milk thread" },
+        subreddit: { name: "test" },
+      }).replace(/"/g, "&quot;");
+      return `<search-telemetry-tracker data-faceplate-tracking-context="${context}"><a href="/r/test/comments/p9/milk/${id.slice(3)}/">Go to comment</a></search-telemetry-tracker>`;
+    })
+    .join("");
+const searchComment = (id, body) =>
+  comment(id, body, { link_id: "t3_p9", link_title: undefined });
 await context.route(/^https:\/\/www\.reddit\.com\//, async (route) => {
   const request = route.request();
   const url = new URL(request.url());
+  if (url.pathname === "/search/" && url.searchParams.get("type") === "comments") {
+    commentSearches.push(url.searchParams);
+    return route.fulfill({ contentType: "text/html", body: commentResultsPage(["t1_k1", "t1_k2long0000"]) });
+  }
+  // /api/info knows k1 but not the long ID, which comes from its post's page.
+  if (url.pathname === "/api/info.json" && url.searchParams.get("id")?.startsWith("t1_"))
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify(
+        listing(
+          url.searchParams.get("id").split(",").flatMap((id) =>
+            id === "t1_k1" ? [searchComment("k1", "Oat milk in teh")] : [],
+          ),
+        ),
+      ),
+    });
+  if (url.pathname === "/comments/p9.json")
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify([
+        listing([post("p9", "Milk thread")]),
+        listing([searchComment("k2long0000", "Long ID milk")]),
+      ]),
+    });
   if (request.method() !== "GET") {
     const isJson = (request.headers()["content-type"] ?? "").includes("application/json");
     const body = isJson
@@ -211,6 +272,50 @@ try {
   await app.getByRole("button", { name: "Saved" }).click();
   await top().getByText("A saved post").waitFor();
   assert.match(await top().locator(".appbar-title .sub").textContent(), /^Saved · New/);
+
+  // Comments: a keyword search through new Reddit's comment search, the
+  // Advanced sheet, then more from Arctic Shift.
+  await bar("Section").click();
+  await app.getByRole("button", { name: "Comments", exact: true }).click();
+  const searchBox = top().getByRole("searchbox");
+  await searchBox.fill("milk");
+  await searchBox.press("Enter");
+  await top().getByText("Long ID milk").waitFor();
+  await top().getByText("Oat milk in teh").waitFor();
+  assert.equal(commentSearches.at(-1).get("q"), "author:fixture_user milk");
+  assert.equal(commentSearches.at(-1).get("sort"), "new");
+  assert.equal(await top().locator(".list-title", { hasText: "Milk thread" }).count(), 2);
+  assert.equal(archiveRequests.length, 0); // Nothing until it's pressed.
+  await top().getByRole("button", { name: "Advanced search" }).click();
+  await settle();
+  assert.equal(await app.getByLabel("All of these words").inputValue(), "milk");
+  await app.getByLabel("None of these words").fill("coffee");
+  await app.getByLabel("Community").fill("r/test");
+  assert.equal(
+    await app.locator(".search-preview").textContent(),
+    "author:fixture_user milk NOT coffee subreddit:test",
+  );
+  await page.screenshot({ path: resolve(out, "account-comment-search-advanced.png") });
+  await app.locator(".advanced-search").getByRole("button", { name: "Search" }).click();
+  await app.locator(".has-sheet").waitFor({ state: "detached" });
+  for (let i = 0; i < 50 && commentSearches.at(-1).get("q").indexOf("NOT") < 0; i++)
+    await page.waitForTimeout(100);
+  assert.equal(commentSearches.at(-1).get("q"), "author:fixture_user milk NOT coffee subreddit:test");
+  assert.equal(await searchBox.inputValue(), "milk");
+  await top().getByRole("button", { name: "Advanced search, 2 filters on" }).waitFor();
+  await top().getByRole("button", { name: "Search more on Arctic Shift" }).click();
+  await top().getByText("Old milk story").waitFor();
+  const archived = archiveRequests.find((r) => r.url.pathname === "/api/comments/search");
+  assert.equal(archived.url.searchParams.get("author"), "fixture_user");
+  assert.equal(archived.url.searchParams.get("body"), "milk -coffee");
+  assert.equal(archived.url.searchParams.get("subreddit"), "test");
+  assert.ok(archiveRequests.every((r) => !r.headers.cookie && !r.headers.referer));
+  // k1 was already listed; k3 isn't on Reddit any more.
+  assert.equal(await top().getByText("Oat milk in teh").count(), 1);
+  await top().getByText("Reddit no longer shows this text").waitFor();
+  await top().getByText("That's everything Arctic Shift found.").waitFor();
+  await settle();
+  await page.screenshot({ path: resolve(out, "account-comment-search.png") });
   await back();
 
   // Profile posts follow the Layout setting: cards by default, then List.
@@ -462,7 +567,7 @@ try {
   assert.equal(context.pages().length, 2); // No tabs opened for these screens.
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: in-reader Profile (sections, karma, follows Layout), User (friend, message), Compose, Inbox (read, reply, read all, swipe actions, tapping a reply opens its context scrolled to the comment, from JSON even after the session fell back to Reddit's HTML), Moderator (reports, approve), Friends (remove), New Post (rules, options, submit; an image in the body as richtext, an image post, a gallery); writes only to /api/*.",
+    "PASS: in-reader Profile (sections, karma, follows Layout, comment search through new Reddit's comment search with the Advanced sheet and more from Arctic Shift only when pressed), User (friend, message), Compose, Inbox (read, reply, read all, swipe actions, tapping a reply opens its context scrolled to the comment, from JSON even after the session fell back to Reddit's HTML), Moderator (reports, approve), Friends (remove), New Post (rules, options, submit; an image in the body as richtext, an image post, a gallery); writes only to /api/*.",
   );
 } finally {
   await context.close();

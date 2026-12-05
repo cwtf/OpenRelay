@@ -75,6 +75,8 @@ export function bridge<T>(
     args?: Record<string, unknown>;
     file?: ImagePayload;
     cursor?: string;
+    /** `search-page`: read comment results instead of posts. */
+    kind?: "comments";
   },
   /** How long the page gets to answer; uploads take longer. */
   timeout = 22000,

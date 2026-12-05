@@ -2,7 +2,7 @@
 // Relay's listing_fragment_profile / _messages / _moderator, friendslist,
 // submit_text / submit_link and newmessage layouts.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GALLERY_MAX, GALLERY_MIN, IMAGE_TYPES } from "../../providers/upload";
 import type {
   Friend,
@@ -16,6 +16,16 @@ import type {
 import { useNav } from "../app/nav";
 import { usePrefs } from "../app/prefs";
 import { Icon } from "../components/Icon";
+import {
+  AdvancedSearchSheet,
+  ArchiveCommentSearch,
+  CommentSearchBar,
+  boxText,
+  newSearch,
+  searchFilterCount,
+  withTypedText,
+  type CommentSearch,
+} from "../components/CommentSearch";
 import {
   CommentCard,
   MessageCard,
@@ -48,6 +58,8 @@ import {
   fetchUserAbout,
   fetchUserListing,
   runAction,
+  searchUserComments,
+  type CommentSearchSort,
   uploadImage,
   type InboxSection,
   type ModFilter,
@@ -58,6 +70,7 @@ import {
 } from "../lib/api";
 import { isDeleted, useDeletedVersion } from "../lib/deleted";
 import { compact, plural, timeframeLabel } from "../lib/format";
+import { hasTerms } from "../../providers/commentQuery";
 import { toast } from "../lib/platform";
 import { useListing } from "../lib/useListing";
 import { Avatar } from "./FeedScreen";
@@ -147,8 +160,45 @@ export const ProfileScreen = ({ user }: { user: string }) => {
   const [section, setSection] = useState<ProfileSection>("overview");
   const [sort, setSort] = useState<ProfileSort>("new");
   const [time, setTime] = useState<Timeframe>("all");
-  const list = useListing(`${user}:${section}:${sort}:${time}`, (after) =>
-    fetchUserListing(user, section, sort, time, after),
+  // Searching the profile's comments: the box's text, and the search it ran.
+  const [draft, setDraft] = useState("");
+  const [search, setSearch] = useState<CommentSearch | null>(null);
+  const searching = section === "comments" && search !== null;
+  const searchKey = search ? JSON.stringify(search) : "";
+  const list = useListing(
+    searching ? `${user}:search:${searchKey}` : `${user}:${section}:${sort}:${time}`,
+    (after) =>
+      searching
+        ? searchUserComments(user, search.query, search.sort, after)
+        : fetchUserListing(user, section, sort, time, after),
+  );
+  // Reddit's comment search sorts by relevance, newest or top.
+  const searchSort: CommentSearchSort = sort === "new" || sort === "top" ? sort : "relevance";
+  const clearSearch = () => {
+    setDraft("");
+    setSearch(null);
+  };
+  useEffect(clearSearch, [user, section]);
+  const runSearch = (next: CommentSearch) => {
+    if (!hasTerms(next.query)) return clearSearch();
+    setSearch(next);
+    setDraft(boxText(next));
+  };
+  const openAdvanced = () =>
+    nav.openSheet((onClosed) => (
+      <AdvancedSearchSheet
+        user={user}
+        initial={withTypedText(search ?? newSearch(searchSort), draft)}
+        onSearch={runSearch}
+        onClosed={onClosed}
+      />
+    ));
+  const shown = useMemo(
+    () =>
+      new Set(
+        list.items.flatMap((item) => (item.type === "comment" ? [item.comment.id] : [])),
+      ),
+    [list.items],
   );
 
   const loadAbout = useCallback(() => {
@@ -262,6 +312,17 @@ export const ProfileScreen = ({ user }: { user: string }) => {
               )}
             </div>
           </div>
+          {section === "comments" ? (
+            <CommentSearchBar
+              user={user}
+              draft={draft}
+              onDraft={setDraft}
+              onSubmit={() => runSearch(withTypedText(search ?? newSearch(searchSort), draft))}
+              onClear={clearSearch}
+              filters={searchFilterCount(search)}
+              onAdvanced={openAdvanced}
+            />
+          ) : null}
           <ListingRows items={list.items} />
           <ListFooter
             status={list.status}
@@ -270,8 +331,15 @@ export const ProfileScreen = ({ user }: { user: string }) => {
             hasMore={Boolean(list.after)}
             onMore={list.more}
             onRetry={list.reload}
-            empty={`Nothing in ${labelOf(PROFILE_SECTIONS, section)} yet.`}
+            empty={
+              searching
+                ? `${site.name} found no comments for this search.`
+                : `Nothing in ${labelOf(PROFILE_SECTIONS, section)} yet.`
+            }
           />
+          {searching && site.features.archive && list.status !== "loading" && !list.after ? (
+            <ArchiveCommentSearch key={searchKey} user={user} search={search} shown={shown} />
+          ) : null}
         </div>
       </div>
       <BottomBar

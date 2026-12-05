@@ -418,6 +418,8 @@ export type ProfileSection =
   | "hidden"
   | "saved";
 export type ProfileSort = "new" | "hot" | "top" | "controversial";
+/** The orders a search of a user's comments offers. */
+export type CommentSearchSort = "relevance" | "new" | "top";
 export type InboxSection =
   | "inbox"
   | "unread"

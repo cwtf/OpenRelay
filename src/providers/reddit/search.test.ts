@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   allowedSearchPagePath,
+  commentSearchPath,
+  parseCommentSearchPage,
   parseSearchPage,
   searchPagePath,
 } from "./search.ts";
@@ -86,5 +88,67 @@ test("falls back to post links and ignores unsafe or missing next pages", () => 
   assert.deepEqual(
     parseSearchPage(`<a rel="next" href="/search?q=x&after=t3_z">next</a>`),
     { ids: [], next: null },
+  );
+});
+
+/** A result as new Reddit's comment search renders it (trimmed). */
+const commentResult = (id: string, parent: string, post: string, title: string, sub: string) => {
+  const context = JSON.stringify({
+    action_info: { position: 0, relative_position: 0, type: "comment" },
+    comment: { id, parent_id: parent, post_id: post },
+    post: { id: post, nsfw: false, spoiler: false, title },
+    subreddit: { id: "t5_2qh8c", name: sub, nsfw: false, quarantined: false },
+  }).replace(/"/g, "&quot;");
+  const bare = (thing: string) => thing.slice(3);
+  return `
+    <search-telemetry-tracker data-faceplate-tracking-context="${context}" click-events="search/click/comment">
+      <a href="https://www.reddit.com/r/${sub}/comments/${bare(post)}/slug/">${title}</a>
+      <search-telemetry-tracker data-faceplate-tracking-context="${context.replace("comment&quot;}", "go_to_comment_link&quot;}")}">
+        <a href="https://www.reddit.com/r/${sub}/comments/${bare(post)}/slug/${bare(id)}/">Go to comment</a>
+      </search-telemetry-tracker>
+    </search-telemetry-tracker>
+    <faceplate-partial src="/svc/shreddit/user-hover-card/someone?commentId=${id}" loading="programmatic"></faceplate-partial>`;
+};
+
+test("builds new Reddit's comment search", () => {
+  const path = commentSearchPath("author:someone milk subreddit:singapore", "new");
+  assert.equal(
+    path,
+    "/search/?q=author%3Asomeone+milk+subreddit%3Asingapore&type=comments&sort=new",
+  );
+  assert.ok(allowedSearchPagePath(path));
+});
+
+test("reads comments, their posts and the next page from comment search", () => {
+  const page = parseCommentSearchPage(`
+    <faceplate-partial name="UserDrawerMenu_x" src="/svc/shreddit/partial/x/user-drawer-menu?query=%7B%22type%22%3A%22comments%22%7D"></faceplate-partial>
+    ${commentResult("t1_l4yejfz", "t1_l4y4euz", "t3_1cwo1z1", "The workplace &amp; you", "singapore")}
+    ${commentResult("t1_19sivmhaljgox", "t1_c6wpfi7", "t3_12nzku", "Is the market saturated?", "cscareerquestions")}
+    ${commentResult("t1_l4yejfz", "t1_l4y4euz", "t3_1cwo1z1", "The workplace &amp; you", "singapore")}
+    <faceplate-partial loading="lazy" src="/svc/shreddit/search/?q=milk&amp;type=comments&amp;cursor=bmV4dA%3D%3D"></faceplate-partial>
+  `);
+  assert.deepEqual(page.comments, [
+    { id: "t1_l4yejfz", postId: "t3_1cwo1z1", postTitle: "The workplace & you", subreddit: "singapore" },
+    // Old comments can carry long IDs; Reddit's own links use them too.
+    { id: "t1_19sivmhaljgox", postId: "t3_12nzku", postTitle: "Is the market saturated?", subreddit: "cscareerquestions" },
+  ]);
+  assert.equal(page.next, "/svc/shreddit/search/?q=milk&type=comments&cursor=bmV4dA%3D%3D");
+});
+
+test("falls back to comment links, and ignores parents, bad blobs and empty pages", () => {
+  assert.deepEqual(
+    parseCommentSearchPage(`
+      <div data-faceplate-tracking-context="{not json"></div>
+      <div data-faceplate-tracking-context="{&quot;comment&quot;:{&quot;id&quot;:&quot;t3_nope&quot;}}"></div>
+      <a href="/r/singapore/comments/1cwo1z1/slug/">Post</a>
+      <a href="https://www.reddit.com/r/singapore/comments/1cwo1z1/slug/l4yejfz/">Comment</a>
+      <a href="https://evil.test/r/x/comments/aa1/slug/bb2/">Elsewhere</a>
+    `).comments,
+    [{ id: "t1_l4yejfz", postId: "t3_1cwo1z1", postTitle: "", subreddit: "singapore" }],
+  );
+  // No results: never a next page.
+  assert.deepEqual(
+    parseCommentSearchPage(`<faceplate-partial src="/svc/shreddit/search/?q=x&amp;cursor=y"></faceplate-partial>`),
+    { comments: [], next: null },
   );
 });

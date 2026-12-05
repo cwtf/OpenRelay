@@ -16,6 +16,7 @@ import { fullDate } from "./format";
 
 export { ApiFailure };
 export type {
+  CommentSearchSort,
   InboxSection,
   ModFilter,
   ModSection,
@@ -54,6 +55,8 @@ export const {
   fetchAccount,
   fetchUserAbout,
   fetchUserListing,
+  searchUserComments,
+  fetchCommentsById,
   fetchInbox,
   fetchModListing,
   searchCommunities,

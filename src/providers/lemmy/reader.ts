@@ -1,6 +1,7 @@
 import type {
   AboutResponse,
   Account,
+  CommentSearchSort,
   Community,
   FeedResponse,
   InboxResponse,
@@ -12,6 +13,7 @@ import type {
 import { ApiFailure } from "../../shared/api";
 import { bridge, pageUrl } from "../../extension/bridge";
 import type { ReaderProvider } from "../types";
+import { matchesText, type CommentQuery } from "../commentQuery";
 import { encodeImage, UPLOAD_TIMEOUT } from "../upload";
 import {
   LEMMY_FEEDS,
@@ -277,6 +279,43 @@ async function fetchUserListing(
   return { items, after: more ? String(page + 1) : null };
 }
 
+/**
+ * One user's comments that match a search. Lemmy's search finds the words in
+ * order and knows nothing of "any of" or "none of", so it gets the phrase
+ * and words, and the rest is checked here.
+ */
+async function searchUserComments(
+  name: string,
+  search: CommentQuery,
+  sort: CommentSearchSort,
+  after?: string | null,
+): Promise<ListingResponse> {
+  const user = await json("/api/v3/user" + query({ username: name, limit: 1 }));
+  const creator = Number(user?.person_view?.person?.id);
+  if (!Number.isInteger(creator)) throw new ApiFailure("This account is unavailable.");
+  const page = Number(after) || 1;
+  const data = await json(
+    "/api/v3/search" +
+      query({
+        q: [search.phrase, ...search.all].filter(Boolean).join(" "),
+        type_: "Comments",
+        creator_id: creator,
+        sort: searchSort(sort),
+        listing_type: "All",
+        ...(search.community && isCommunityName(search.community)
+          ? { community_name: search.community }
+          : {}),
+        page,
+        limit: PAGE,
+      }),
+  );
+  const items = normalizeUserListing({ comments: data?.comments }, origin).filter(
+    (item) => item.type === "comment" && matchesText(item.comment.body, search),
+  );
+  const more = Array.isArray(data?.comments) && data.comments.length >= PAGE;
+  return { items, after: more ? String(page + 1) : null };
+}
+
 let me: Promise<Account | null> | null = null;
 /**
  * A page of the inbox. Lemmy keeps replies, mentions and private messages
@@ -367,6 +406,7 @@ export const lemmyReader: ReaderProvider = {
   fetchAccount,
   fetchUserAbout,
   fetchUserListing,
+  searchUserComments,
   fetchInbox,
   fetchModListing: () => unavailable("Moderation"),
   searchCommunities,

@@ -1,36 +1,54 @@
 import type {
   CommentNode,
   CommentSort,
+  ListingComment,
   PostDetail,
   PostResponse,
   RepliesResponse,
 } from "../../shared/api.ts";
-import { normalizeComments, normalizePost } from "../../providers/reddit/reddit.ts";
+import {
+  normalizeComments,
+  normalizeListingComment,
+  normalizePost,
+} from "../../providers/reddit/reddit.ts";
+import { webSearchText, type CommentQuery } from "../../providers/commentQuery.ts";
 
 /**
  * Copies of removed threads from Arctic Shift, a community archive that saves
  * Reddit posts and comments within minutes of posting. Nothing is fetched
- * until the reader presses "Restore from archive" on a post. The reader
- * fetches from its own frame, so requests carry only the IDs: no Reddit
- * cookies and no referrer.
+ * until the reader presses "Restore from archive" on a post, or "Search more
+ * on Arctic Shift" under a profile's comment search. The reader fetches from
+ * its own frame, so requests carry only the IDs, or the username and search:
+ * no Reddit cookies and no referrer.
  */
 const ARCHIVE = "https://arctic-shift.photon-reddit.com/api";
 export const ARCHIVE_NAME = "Arctic Shift";
 
-export type ArchiveFailure = "missing" | "unreachable";
+export type ArchiveFailure = "missing" | "unreachable" | "busy" | "timeout";
+
+const FAILURES: Record<ArchiveFailure, string> = {
+  missing: "The archive has no copy of this thread.",
+  unreachable: "Couldn't reach the archive. Check your connection and try again.",
+  busy: "Arctic Shift is busy. Try again in a minute.",
+  timeout:
+    "Arctic Shift took too long. Pick a community or dates in Advanced search, then try again.",
+};
 
 export class ArchiveError extends Error {
   /** "missing": the archive answered without a copy; "unreachable": it
-   *  didn't answer, refused (rate limit) or timed out. */
+   *  didn't answer, refused or timed out. Searches also tell "busy" (rate
+   *  limited, `retryAfter` seconds) and "timeout" (the query was too slow). */
   kind: ArchiveFailure;
-  constructor(kind: ArchiveFailure) {
+  retryAfter?: number;
+  constructor(kind: ArchiveFailure, retryAfter?: number) {
     super(
-      kind === "missing"
-        ? "The archive has no copy of this thread."
-        : "Couldn't reach the archive. Check your connection and try again.",
+      kind === "busy" && retryAfter
+        ? `Arctic Shift is busy. Try again in ${retryAfter} second${retryAfter === 1 ? "" : "s"}.`
+        : FAILURES[kind],
     );
     this.name = "ArchiveError";
     this.kind = kind;
+    if (retryAfter) this.retryAfter = retryAfter;
   }
 }
 
@@ -42,6 +60,8 @@ const ID_BATCH = 500;
 async function get(
   path: string,
   params: Record<string, string | number>,
+  /** Tell a rate limit and a slow query apart from other failures. */
+  detailed = false,
 ): Promise<Raw[]> {
   const url = new URL(ARCHIVE + path);
   for (const [key, value] of Object.entries(params))
@@ -56,9 +76,16 @@ async function get(
   } catch {
     throw new ArchiveError("unreachable");
   }
-  const body = response.ok ? await response.json().catch(() => null) : null;
+  if (detailed && response.status === 429) {
+    const wait = Math.ceil(Number(response.headers.get("X-RateLimit-Reset")));
+    throw new ArchiveError("busy", wait > 0 && wait < 3600 ? wait : undefined);
+  }
+  const body = await response.json().catch(() => null);
   // A failed query answers `{ data: null, error: "…" }`.
-  if (!Array.isArray(body?.data)) throw new ArchiveError("unreachable");
+  if (!response.ok || !Array.isArray(body?.data))
+    throw new ArchiveError(
+      detailed && /timed? ?out/i.test(String(body?.error ?? "")) ? "timeout" : "unreachable",
+    );
   return body.data;
 }
 
@@ -238,3 +265,119 @@ export function sortArchived(
         : node,
     );
 }
+
+// -- searching one user's comments
+
+/** The archive returns at most 100 comments a request. */
+const SEARCH_PAGE = 100;
+const DAY = 86400;
+
+/** A `YYYY-MM-DD` date as epoch seconds (UTC), or undefined. */
+export function dayStart(date: string | undefined): number | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date?.trim() ?? "");
+  if (!match) return undefined;
+  const time = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isFinite(time) ? time / 1000 : undefined;
+}
+
+export type ArchiveRange = { from?: string; to?: string };
+export type ArchiveSearchPage = {
+  comments: ListingComment[];
+  /** Where the next page starts (epoch seconds), or null at the end. */
+  before: number | null;
+};
+
+/**
+ * One user's archived comments that match a search, newest first. The
+ * archive has no cursor: each page asks for comments older than the last
+ * one. `range` is inclusive of both days. Post titles come from the archive
+ * too, in one more request.
+ */
+export async function archivedUserComments(
+  author: string,
+  search: CommentQuery,
+  range: ArchiveRange = {},
+  before?: number | null,
+): Promise<ArchiveSearchPage> {
+  const from = dayStart(range.from);
+  const until = dayStart(range.to);
+  const end = Math.min(...[before, until === undefined ? undefined : until + DAY].filter(
+    (value): value is number => typeof value === "number",
+  ));
+  const body = webSearchText(search);
+  const raw = await get(
+    "/comments/search",
+    {
+      author,
+      ...(body ? { body } : {}),
+      ...(search.community ? { subreddit: search.community } : {}),
+      ...(from !== undefined ? { after: from } : {}),
+      ...(Number.isFinite(end) ? { before: end } : {}),
+      sort: "desc",
+      limit: SEARCH_PAGE,
+    },
+    true,
+  );
+  const usableOnes = raw.filter((c) => usable(c, c?.body) && c?.id && c?.link_id);
+  const titles = new Map<string, string>();
+  const posts = [...new Set(usableOnes.map((c) => bare(String(c.link_id))))];
+  if (posts.length)
+    try {
+      for (const post of await get("/posts/ids", { ids: posts.join(","), fields: "id,title" }))
+        titles.set(String(post?.id), String(post?.title ?? ""));
+    } catch {
+      // The comments are still worth showing without their posts' titles.
+    }
+  const comments = usableOnes.map((c) => {
+    const post = bare(String(c.link_id));
+    return {
+      ...normalizeListingComment({
+        ...c,
+        permalink: c.permalink ?? `/r/${c.subreddit}/comments/${post}/_/${c.id}/`,
+      }),
+      postTitle: titles.get(post) ?? "",
+    };
+  });
+  const oldest = raw.at(-1)?.created_utc;
+  return {
+    comments,
+    before: raw.length >= SEARCH_PAGE && Number(oldest) > 0 ? Number(oldest) : null,
+  };
+}
+
+/**
+ * The archive's finds as Reddit shows them now: Reddit's copy (score, vote,
+ * current text) where it still has one, the archived text where Reddit's is
+ * gone, and `archived` set to the text the search matched when the comment
+ * was deleted or edited since. Comments already in `shown` are left out.
+ */
+export function withLive(
+  archived: ListingComment[],
+  live: ListingComment[],
+  shown: ReadonlySet<string>,
+): ArchivedResult[] {
+  const current = new Map(live.map((comment) => [comment.id, comment]));
+  return archived
+    .filter((comment) => !shown.has(comment.id))
+    .map((copy) => {
+      const now = current.get(copy.id);
+      if (!now) return { comment: copy, archived: copy.body, gone: true };
+      if (now.body === "[deleted]" || now.body === "[removed]")
+        return {
+          comment: { ...now, body: copy.body, postTitle: now.postTitle || copy.postTitle },
+          archived: copy.body,
+          gone: true,
+        };
+      return {
+        comment: { ...now, postTitle: now.postTitle || copy.postTitle },
+        ...(now.body.trim() !== copy.body.trim() ? { archived: copy.body } : {}),
+      };
+    });
+}
+export type ArchivedResult = {
+  comment: ListingComment;
+  /** The archived text, when it differs from Reddit's (or Reddit's is gone). */
+  archived?: string;
+  /** Reddit no longer shows the comment's text. */
+  gone?: true;
+};

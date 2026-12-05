@@ -8,11 +8,15 @@ import {
   archivedPost,
   archivedReplies,
   archivedThread,
+  archivedUserComments,
+  dayStart,
   removedComments,
   sortArchived,
   withArchived,
   withArchivedPost,
+  withLive,
 } from "./archive.ts";
+import { emptyQuery } from "../../providers/commentQuery.ts";
 
 const g = globalThis as any;
 const requests: { url: URL; init: RequestInit }[] = [];
@@ -24,6 +28,7 @@ const serve = (routes: Record<string, unknown>) => {
     if (!(input.pathname in routes)) return new Response("", { status: 404 });
     const body = routes[input.pathname];
     if (body instanceof Error) throw body;
+    if (body instanceof Response) return body;
     return new Response(JSON.stringify(body), { status: 200 });
   };
 };
@@ -176,4 +181,114 @@ test("loads a comment's replies from the archive's subtree", async () => {
   assert.equal(requests[0]?.url.searchParams.get("parent_id"), "t1_a");
   assert.deepEqual(result.replies.map((c) => c.body), ["Child"]);
   assert.equal(result.more, false);
+});
+
+const archivedComment = (id: string, created: number, extra: object = {}) => ({
+  id,
+  author: "someone",
+  body: `text ${id}`,
+  link_id: "t3_post1",
+  subreddit: "singapore",
+  score: 2,
+  created_utc: created,
+  ...extra,
+});
+
+test("searches one user's archived comments with the query as parameters", async () => {
+  serve({
+    "/api/comments/search": {
+      data: [
+        archivedComment("c2", 2000),
+        archivedComment("c1", 1000, { body: "[deleted]" }),
+      ],
+    },
+    "/api/posts/ids": { data: [{ id: "post1", title: "The post" }] },
+  });
+  const page = await archivedUserComments(
+    "someone",
+    { ...emptyQuery(), all: ["milk"], none: ["coffee"], community: "singapore" },
+    { from: "2020-01-01", to: "2020-12-31" },
+  );
+  const params = requests[0]!.url.searchParams;
+  assert.equal(params.get("author"), "someone");
+  assert.equal(params.get("body"), "milk -coffee");
+  assert.equal(params.get("subreddit"), "singapore");
+  assert.equal(params.get("after"), String(Date.UTC(2020, 0, 1) / 1000));
+  // The last day is included.
+  assert.equal(params.get("before"), String(Date.UTC(2021, 0, 1) / 1000));
+  assert.equal(params.get("sort"), "desc");
+  assert.equal(requests[0]!.init.credentials, "omit");
+  assert.equal(requests[1]!.url.searchParams.get("ids"), "post1");
+  // Deleted by the author: not shown. Fewer than a page: no next page.
+  assert.deepEqual(
+    page.comments.map((c) => [c.id, c.postTitle, c.postId]),
+    [["t1_c2", "The post", "t3_post1"]],
+  );
+  assert.equal(page.before, null);
+});
+
+test("pages the archive by date and tells a rate limit and a slow query apart", async () => {
+  serve({
+    "/api/comments/search": {
+      data: Array.from({ length: 100 }, (_, i) => archivedComment(`c${i}`, 5000 - i)),
+    },
+    "/api/posts/ids": new TypeError("Failed to fetch"),
+  });
+  const page = await archivedUserComments("someone", emptyQuery(), {}, 9000);
+  assert.equal(requests[0]!.url.searchParams.get("before"), "9000");
+  assert.equal(requests[0]!.url.searchParams.has("body"), false);
+  assert.equal(page.before, 4901);
+  // Titles failed: the comments still come back.
+  assert.equal(page.comments.length, 100);
+  serve({
+    "/api/comments/search": new Response("", { status: 429, headers: { "X-RateLimit-Reset": "12" } }),
+  });
+  await assert.rejects(
+    archivedUserComments("someone", emptyQuery()),
+    (e: ArchiveError) => e.kind === "busy" && e.retryAfter === 12 && /12 seconds/.test(e.message),
+  );
+  serve({ "/api/comments/search": { data: null, error: "Query timed out" } });
+  await assert.rejects(
+    archivedUserComments("someone", emptyQuery()),
+    (e: ArchiveError) => e.kind === "timeout",
+  );
+  assert.equal(dayStart("2020-02-30x"), undefined);
+});
+
+test("shows the archive's finds as Reddit has them now", () => {
+  const listing = (id: string, body: string) => ({
+    id,
+    author: "someone",
+    body,
+    score: 1,
+    createdAt: 0,
+    subreddit: "s",
+    postId: "t3_p",
+    postTitle: "",
+    permalink: "",
+  });
+  const archived = [
+    { ...listing("t1_same", "same"), postTitle: "Title" },
+    listing("t1_edited", "old words"),
+    listing("t1_deleted", "kept words"),
+    listing("t1_gone", "only here"),
+    listing("t1_shown", "already listed"),
+  ];
+  const live = [
+    { ...listing("t1_same", "same"), score: 40 },
+    listing("t1_edited", "new words"),
+    listing("t1_deleted", "[deleted]"),
+  ];
+  const results = withLive(archived, live, new Set(["t1_shown"]));
+  assert.deepEqual(
+    results.map((r) => [r.comment.id, r.comment.body, r.archived ?? null, r.gone ?? false]),
+    [
+      ["t1_same", "same", null, false],
+      ["t1_edited", "new words", "old words", false],
+      ["t1_deleted", "kept words", "kept words", true],
+      ["t1_gone", "only here", "only here", true],
+    ],
+  );
+  assert.equal(results[0]!.comment.score, 40);
+  assert.equal(results[0]!.comment.postTitle, "Title");
 });

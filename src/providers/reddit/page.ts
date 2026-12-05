@@ -3,7 +3,7 @@ import { apiAction, apiUpload, apiVote, csrfToken } from "./writes";
 import { decodeImage } from "../upload";
 import { forwardVote, readNativeVote, isThingId } from "./votes";
 import { allowedJsonPath, normalizeAccount, parseRoute } from "./reddit";
-import { allowedSearchPagePath, parseSearchPage } from "./search";
+import { allowedSearchPagePath, parseCommentSearchPage, parseSearchPage } from "./search";
 import { readHtmlPage, readSnapshot } from "./snapshot";
 import { allowedHtmlPath } from "./shreddit";
 
@@ -119,11 +119,13 @@ async function handle(
     return response.json();
   }
   if (action === "search-page" && allowedSearchPagePath(path)) {
-    // Only the post IDs and next page reach the reader, never the page.
+    // Only the post or comment IDs (with their posts' titles) and the next
+    // page reach the reader, never the page.
     const response = await read(path, "text/html");
     if (!response.headers.get("content-type")?.includes("html"))
       throw new Error("Reddit did not return a search page.");
-    return parseSearchPage(await response.text());
+    const text = await response.text();
+    return payload?.kind === "comments" ? parseCommentSearchPage(text) : parseSearchPage(text);
   }
   if (action === "html" && allowedHtmlPath(path, payload?.cursor)) {
     // Only the posts and comments reach the reader, never the page.

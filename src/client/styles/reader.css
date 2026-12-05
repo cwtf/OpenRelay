@@ -4835,3 +4835,150 @@ button.appbar-title {
     transform: translate(-50%, -50%) scale(0.85);
   }
 }
+
+/* Searching a profile's comments: the box with its Advanced button, the
+   Advanced sheet, and Arctic Shift's finds under Reddit's results. */
+.comment-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--outline);
+}
+
+.comment-search-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 4px 0 14px;
+  border-radius: 20px;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.comment-search-box input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: calc(15px * var(--ts));
+}
+
+.comment-search-box input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.comment-search-box .icon-btn {
+  width: 34px;
+  height: 34px;
+}
+
+.comment-search-advanced {
+  position: relative;
+  flex: none;
+}
+
+.comment-search-advanced.is-active {
+  background: var(--primary-soft);
+  color: var(--on-primary-soft);
+}
+
+.comment-search-count {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+.advanced-search {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 16px 0;
+}
+
+.advanced-search .sheet-section {
+  padding: 8px 4px 0;
+}
+
+.advanced-search .sort-strip {
+  padding: 0;
+}
+
+.advanced-search .sheet-actions {
+  padding: 8px 0 16px;
+}
+
+.search-preview {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.search-error {
+  margin: 0 4px;
+  color: var(--admin);
+  font-size: 13px;
+}
+
+.archive-search-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 12px 24px;
+}
+
+.archive-search-foot .archive-bar {
+  align-self: stretch;
+}
+
+.archive-search-foot .archive-note {
+  margin: 0;
+  text-align: center;
+}
+
+.archive-match {
+  margin-top: 8px;
+}
+
+.archive-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.archive-earlier {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--outline);
+  color: var(--text-2);
+}
+
+/* With Arctic Shift's button under it, "no results" needn't fill the screen. */
+.feed-state:has(+ .archive-search) {
+  min-height: 0;
+}
