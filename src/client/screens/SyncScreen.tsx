@@ -7,6 +7,7 @@ import { Sheet, SheetItem } from "../components/Sheet";
 import {
   SERVICE,
   cloudServices,
+  connectFolder,
   connectOAuth,
   deleteRemote,
   lastSynced,
@@ -23,22 +24,23 @@ import {
   syncNow,
   syncState,
   useCloudSync,
-  type CloudProvider,
   type DeviceCode,
+  type SyncService,
   type FirstSync,
   type SyncOutcome,
 } from "../lib/cloudSync";
 import { age, plural } from "../lib/format";
 import { copyText, openUrl, toast } from "../lib/platform";
 
-const GLYPH: Record<CloudProvider, { icon: IconName; hue: number }> = {
+const GLYPH: Record<SyncService, { icon: IconName; hue: number }> = {
+  folder: { icon: "folder", hue: 36 },
   google: { icon: "cloud", hue: 140 },
   microsoft: { icon: "cloud", hue: 212 },
   dropbox: { icon: "archive", hue: 228 },
   github: { icon: "formatCode", hue: 220 },
 };
 
-const ServiceGlyph = ({ provider }: { provider: CloudProvider }) => (
+const ServiceGlyph = ({ provider }: { provider: SyncService }) => (
   <span
     className={`sync-glyph is-${provider}`}
     style={{ ["--hue" as string]: GLYPH[provider].hue }}
@@ -56,7 +58,8 @@ export async function runSync(nav: Nav, first?: FirstSync): Promise<void> {
 
 function showOutcome(nav: Nav, outcome: SyncOutcome): void {
   const connected = syncState().provider;
-  const provider = connected ? SERVICE[connected].name : "the service";
+  const provider =
+    connected === "folder" ? "your synced folder" : connected ? SERVICE[connected].name : "the service";
   if (outcome.kind === "choose")
     nav.openSheet((onClosed) => <FirstSyncSheet outcome={outcome} onClosed={onClosed} />);
   else if (outcome.kind === "done")
@@ -73,10 +76,20 @@ export const SyncScreen = () => {
 const ChooseView = () => {
   const nav = useNav();
   const services = cloudServices();
-  const [working, setWorking] = useState<CloudProvider | null>(null);
+  const [working, setWorking] = useState<SyncService | null>(null);
 
-  const choose = (provider: CloudProvider) => {
+  const choose = (provider: SyncService) => {
     if (provider === "github") return nav.openSyncGitHub();
+    if (provider === "folder") {
+      // Straight from the click: the system's picker needs it.
+      setWorking(provider);
+      void connectFolder().then(async (result) => {
+        setWorking(null);
+        if (result === "connected") await runSync(nav);
+        else if (result === "failed") toast("Couldn't use that folder");
+      });
+      return;
+    }
     // No awaiting before this: the extension's permission prompt needs the click.
     setWorking(provider);
     void connectOAuth(provider).then(async (result) => {
@@ -126,7 +139,13 @@ const ChooseView = () => {
               <ServiceGlyph provider={provider} />
               <span className="label">
                 {SERVICE[provider].name}
-                <small>{working === provider ? "Signing in…" : SERVICE[provider].where}</small>
+                <small>
+                  {working === provider
+                    ? provider === "folder"
+                      ? "Choosing a folder…"
+                      : "Signing in…"
+                    : SERVICE[provider].where}
+                </small>
               </span>
               <Icon name="chevronRight" size={20} />
             </button>
@@ -135,8 +154,10 @@ const ChooseView = () => {
         <div className="account-note">
           <Icon name="lock" size={20} />
           <span>
-            OpenRelay contacts the service only when it syncs, and only its own folder or
-            repository. The sign-in stays on this device; your password is never seen.
+            A synced folder needs no sign-in: OpenRelay writes one file there, and your own sync
+            app carries it to your other devices. A service is contacted only when OpenRelay syncs,
+            and only its own folder or repository; the sign-in stays on this device and your
+            password is never seen.
           </span>
         </div>
       </div>
@@ -149,6 +170,9 @@ const ConnectedView = () => {
   const sync = useCloudSync();
   const provider = sync.provider!;
   const service = SERVICE[provider];
+  const isFolder = provider === "folder";
+  // In sentences: "your synced folder", or the service's name.
+  const where = isFolder ? "your synced folder" : service.name;
   // Re-render "5m ago" now and then.
   const [, tick] = useState(0);
   useEffect(() => {
@@ -165,7 +189,13 @@ const ConnectedView = () => {
             <ServiceGlyph provider={provider} />
             <span className="label">
               {service.name}
-              <small>{provider === "github" ? sync.repo : service.where}</small>
+              <small>
+                {provider === "github"
+                  ? sync.repo
+                  : provider === "folder"
+                    ? `${sync.folder ?? "Folder"} · openrelay-sync.json`
+                    : service.where}
+              </small>
             </span>
           </div>
           <button
@@ -221,7 +251,9 @@ const ConnectedView = () => {
           <Icon name="refresh" />
           <span className="label">
             Use another service
-            <span className="hint">Signs out of {service.name} here first</span>
+            <span className="hint">
+              {isFolder ? "Forgets the folder here first" : `Signs out of ${service.name} here first`}
+            </span>
           </span>
         </button>
         <button
@@ -229,7 +261,9 @@ const ConnectedView = () => {
           className="sheet-item"
           data-ripple
           onClick={() =>
-            void disconnect().then(() => toast(`Signed out of ${service.name}`))
+            void disconnect().then(() =>
+              toast(isFolder ? "Stopped syncing with the folder" : `Signed out of ${service.name}`),
+            )
           }
         >
           <Icon name="close" />
@@ -244,14 +278,14 @@ const ConnectedView = () => {
           data-ripple
           onClick={() =>
             nav.openSheet((onClosed) => (
-              <DeleteSyncSheet name={service.name} onClosed={onClosed} />
+              <DeleteSyncSheet name={where} onClosed={onClosed} />
             ))
           }
         >
           <Icon name="trash" />
           <span className="label">
             Delete synced data
-            <span className="hint">Removes the file from {service.name} for every device</span>
+            <span className="hint">Removes the file from {where} for every device</span>
           </span>
         </button>
       </div>
@@ -298,7 +332,8 @@ const FirstSyncSheet = ({
 }) => {
   const nav = useNav();
   const sync = useCloudSync();
-  const name = sync.provider ? SERVICE[sync.provider].name : "The service";
+  const name =
+    sync.provider === "folder" ? "The folder" : sync.provider ? SERVICE[sync.provider].name : "The service";
   const [choice, setChoice] = useState<FirstSync>("combine");
   const lost = outcome.onlyHere;
   return (
@@ -311,7 +346,7 @@ const FirstSyncSheet = ({
           </p>
           <div className="sync-counts">
             <div>
-              <b>In {name}</b>
+              <b>In {sync.provider === "folder" ? "the folder" : name}</b>
               {counts(outcome.remote)}
             </div>
             <div>
@@ -328,7 +363,7 @@ const FirstSyncSheet = ({
           />
           <SheetItem
             icon="download"
-            label={`Use ${name}'s lists`}
+            label={sync.provider === "folder" ? "Use the folder's lists" : `Use ${name}'s lists`}
             hint={
               lost.muted || lost.saved
                 ? `Replaces this device's. Removed here: ${counts({ ...lost, sites: 0 })}`

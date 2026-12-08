@@ -51,6 +51,14 @@ if (location.origin === READER_ORIGIN) {
       forget: (site, name) => ipcRenderer.invoke("openrelay:accounts-forget", site, name),
       revoke: (site) => ipcRenderer.invoke("openrelay:accounts-revoke", site),
     },
+    // Cloud sync through a folder the viewer's own sync app keeps in sync.
+    syncFolder: {
+      pick: () => ipcRenderer.invoke("openrelay:folder-pick"),
+      read: () => ipcRenderer.invoke("openrelay:folder-read"),
+      write: (text, ifVersion) => ipcRenderer.invoke("openrelay:folder-write", text, ifVersion),
+      remove: () => ipcRenderer.invoke("openrelay:folder-remove"),
+      forget: () => ipcRenderer.invoke("openrelay:folder-forget"),
+    },
     // Cloud sync's sign-in: the system browser and a local port (main.js).
     cloud: {
       kind: "loopback",

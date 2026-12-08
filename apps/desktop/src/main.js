@@ -14,7 +14,8 @@ import {
   WebContentsView,
   webContents,
 } from "electron";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { basename, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -503,6 +504,73 @@ ipcMain.handle("openrelay:cloud-secret-remove", async (event, provider) => {
   readerFrame(event);
   const data = await loadCloud();
   delete data[cloudProvider(provider)];
+  await saveCloud(data);
+});
+
+// Cloud sync through a synced folder (SyncFolder in src/hosts/types.ts): the
+// viewer picks a folder their own sync app keeps in sync, and only
+// SYNC_FILE in it is read or written. Its path is kept beside the tokens.
+const SYNC_FILE = "openrelay-sync.json";
+const SYNC_FILE_MAX = 1024 * 1024;
+const syncHash = (text) => createHash("sha256").update(text).digest("hex");
+
+async function syncFolder() {
+  const folder = (await loadCloud())["folder:path"];
+  if (typeof folder !== "string") throw new Error("folder-missing");
+  const info = await stat(folder).catch(() => null);
+  if (!info?.isDirectory()) throw new Error("folder-missing");
+  return folder;
+}
+async function readSyncFile(folder) {
+  try {
+    const text = await readFile(join(folder, SYNC_FILE), "utf8");
+    if (text.length > SYNC_FILE_MAX) throw new Error("The sync file is too large");
+    return { text, version: syncHash(text) };
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+ipcMain.handle("openrelay:folder-pick", async (event) => {
+  readerFrame(event);
+  const window = BrowserWindow.fromWebContents(event.sender);
+  const options = {
+    title: "Choose a folder your sync app keeps in sync",
+    properties: ["openDirectory", "createDirectory"],
+  };
+  const { canceled, filePaths } = window
+    ? await dialog.showOpenDialog(window, options)
+    : await dialog.showOpenDialog(options);
+  if (canceled || !filePaths[0]) return null;
+  const data = await loadCloud();
+  data["folder:path"] = filePaths[0];
+  await saveCloud(data);
+  return { name: basename(filePaths[0]) || filePaths[0] };
+});
+ipcMain.handle("openrelay:folder-read", async (event) => {
+  readerFrame(event);
+  return readSyncFile(await syncFolder());
+});
+ipcMain.handle("openrelay:folder-write", async (event, text, ifVersion) => {
+  readerFrame(event);
+  if (typeof text !== "string" || text.length > SYNC_FILE_MAX) throw new Error("Invalid file");
+  const folder = await syncFolder();
+  const current = await readSyncFile(folder);
+  if ((current?.version ?? null) !== (ifVersion ?? null)) return "conflict";
+  const temp = join(folder, `.${SYNC_FILE}.tmp`);
+  await writeFile(temp, text);
+  await rename(temp, join(folder, SYNC_FILE));
+  return "ok";
+});
+ipcMain.handle("openrelay:folder-remove", async (event) => {
+  readerFrame(event);
+  await rm(join(await syncFolder(), SYNC_FILE), { force: true });
+});
+ipcMain.handle("openrelay:folder-forget", async (event) => {
+  readerFrame(event);
+  const data = await loadCloud();
+  delete data["folder:path"];
   await saveCloud(data);
 });
 

@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Message
 import android.provider.MediaStore
+import android.provider.DocumentsContract
 import android.util.Base64
 import android.util.Log
 import android.util.TypedValue
@@ -95,6 +96,10 @@ private val CLOUD_POST_URLS = setOf(
     "https://github.com/login/device/code",
     "https://github.com/login/oauth/access_token",
 )
+/** Cloud sync through a synced folder: the file, and where the picked folder is kept in cloud.json. */
+private const val SYNC_FILE = "openrelay-sync.json"
+private const val SYNC_FILE_MAX = 1024 * 1024
+private const val FOLDER_KEY = "folder:uri"
 private val CLOUD_SIGN_IN_HOSTS = setOf("accounts.google.com", "login.microsoftonline.com", "www.dropbox.com")
 /** Listed until the list is changed, as DEFAULT_INSTANCES in src/extension/sources.ts. */
 private val DEFAULT_INSTANCES = setOf("lemmy.world")
@@ -136,6 +141,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var cloud: JsonFileStorage
     /** Answers the reader's `cloud.signIn` when the service sends the viewer back. */
     private var cloudSignIn: ((String?) -> Unit)? = null
+    /** Answers the reader's `folder.pick` once the system's folder picker closes. */
+    private var folderAnswer: ((Uri?) -> Unit)? = null
+    private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        folderAnswer?.invoke(uri)
+        folderAnswer = null
+    }
     private var pageProxy: JavaScriptReplyProxy? = null
     private var readerProxy: JavaScriptReplyProxy? = null
     private var readerShown = false
@@ -380,7 +391,7 @@ class MainActivity : ComponentActivity() {
                 }
                 return@addWebMessageListener
             }
-            if (request.optString("method").startsWith("cloud.")) {
+            if (request.optString("method").let { it.startsWith("cloud.") || it.startsWith("folder.") }) {
                 val args = request.optJSONObject("args") ?: JSONObject()
                 val answer = { value: Any?, error: Exception? ->
                     if (error != null) response.put("error", error.message ?: "Request failed")
@@ -442,6 +453,7 @@ class MainActivity : ComponentActivity() {
      * sends the token requests (only to [CLOUD_POST_URLS]) and keeps the tokens.
      */
     private fun handleCloud(method: String, args: JSONObject, done: (Any?, Exception?) -> Unit) {
+        if (method.startsWith("folder.")) return handleFolder(method, args, done)
         val provider = { args.optString("provider").also { require(it in CLOUD_PROVIDERS) { "Not a storage service" } } }
         when (method) {
             "cloud.redirect" -> done(CLOUD_REDIRECT, null)
@@ -479,6 +491,122 @@ class MainActivity : ComponentActivity() {
             else -> throw IllegalArgumentException("Unsupported method")
         }
     }
+
+    // --- Cloud sync through a synced folder ------------------------------------
+
+    /**
+     * `ReaderHost.syncFolder`: a folder picked with Android's own picker (any
+     * app's, such as Dropbox's, OneDrive's or Syncthing's), kept with a
+     * persisted grant. Only [SYNC_FILE] in it is read or written.
+     */
+    private fun handleFolder(method: String, args: JSONObject, done: (Any?, Exception?) -> Unit) {
+        if (method == "folder.pick") {
+            if (folderAnswer != null) return done(null, null)
+            folderAnswer = { uri ->
+                if (uri == null) done(null, null)
+                else try {
+                    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    contentResolver.takePersistableUriPermission(uri, flags)
+                    forgetFolderGrant()
+                    cloud.set(JSONObject().put(FOLDER_KEY, uri.toString()))
+                    done(JSONObject().put("name", folderName(uri)), null)
+                } catch (error: Exception) {
+                    done(null, error)
+                }
+            }
+            pickFolder.launch(null)
+            return
+        }
+        saves.execute {
+            try {
+                done(
+                    when (method) {
+                        "folder.read" -> readSyncFile(syncFolder())?.let {
+                            JSONObject().put("text", it.first).put("version", it.second)
+                        }
+                        "folder.write" -> writeSyncFile(
+                            args.optString("text"),
+                            if (args.isNull("ifVersion")) null else args.optString("ifVersion"),
+                        )
+                        "folder.remove" -> syncFile(syncFolder())?.let {
+                            DocumentsContract.deleteDocument(contentResolver, it)
+                        }.let { JSONObject.NULL }
+                        "folder.forget" -> {
+                            forgetFolderGrant()
+                            cloud.remove(JSONArray().put(FOLDER_KEY))
+                            JSONObject.NULL
+                        }
+                        else -> throw IllegalArgumentException("Unsupported method")
+                    },
+                    null,
+                )
+            } catch (error: Exception) {
+                done(null, error)
+            }
+        }
+    }
+
+    private fun forgetFolderGrant() {
+        val saved = cloud.getAll().optString(FOLDER_KEY, "").ifEmpty { return }
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { contentResolver.releasePersistableUriPermission(Uri.parse(saved), flags) }
+    }
+
+    /** The picked folder, if the app may still use it. */
+    private fun syncFolder(): Uri {
+        val saved = cloud.getAll().optString(FOLDER_KEY, "")
+        val tree = saved.takeIf { it.isNotEmpty() }?.let(Uri::parse)
+        if (tree == null || contentResolver.persistedUriPermissions.none { it.uri == tree && it.isWritePermission })
+            throw IllegalStateException("folder-missing")
+        return tree
+    }
+
+    private fun folderName(tree: Uri): String =
+        DocumentsContract.getTreeDocumentId(tree).substringAfterLast(':').substringAfterLast('/').ifEmpty { "Folder" }
+
+    /** The sync file's document in the folder, or null if there's none. */
+    private fun syncFile(tree: Uri): Uri? {
+        val parent = DocumentsContract.getTreeDocumentId(tree)
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent)
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        val cursor = try {
+            contentResolver.query(children, columns, null, null, null)
+        } catch (error: Exception) {
+            throw IllegalStateException("folder-missing")
+        } ?: throw IllegalStateException("folder-missing")
+        cursor.use {
+            while (it.moveToNext())
+                if (it.getString(1) == SYNC_FILE) return DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0))
+        }
+        return null
+    }
+
+    private fun readSyncFile(tree: Uri): Pair<String, String>? {
+        val file = syncFile(tree) ?: return null
+        val bytes = contentResolver.openInputStream(file)?.use { it.readBytes() } ?: return null
+        require(bytes.size <= SYNC_FILE_MAX) { "The sync file is too large" }
+        val text = String(bytes, Charsets.UTF_8)
+        return text to sha256(text)
+    }
+
+    private fun writeSyncFile(text: String, ifVersion: String?): String {
+        require(text.length <= SYNC_FILE_MAX) { "Invalid file" }
+        val tree = syncFolder()
+        if (readSyncFile(tree)?.second != ifVersion) return "conflict"
+        val file = syncFile(tree) ?: DocumentsContract.createDocument(
+            contentResolver,
+            DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)),
+            "application/json",
+            SYNC_FILE,
+        ) ?: throw IllegalStateException("folder-missing")
+        contentResolver.openOutputStream(file, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            ?: throw IllegalStateException("folder-missing")
+        return "ok"
+    }
+
+    private fun sha256(text: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     private fun cloudPost(url: String, form: JSONObject): JSONObject {
         val body = form.keys().asSequence().joinToString("&") { key ->

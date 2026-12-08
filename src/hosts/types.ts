@@ -180,6 +180,29 @@ export type CloudAuth = {
   };
 };
 
+/** The sync file in a synced folder, as `SyncFolder` reads it. */
+export const SYNC_FOLDER_FILE = "openrelay-sync.json";
+
+/**
+ * Cloud sync through a folder the viewer picks, which their own Dropbox,
+ * OneDrive, Google Drive or Syncthing app keeps in sync: no sign-in, and
+ * OpenRelay contacts no service. The host reads and writes only
+ * `SYNC_FOLDER_FILE` in that folder. `version` is the file's content hash;
+ * a write with an `ifVersion` the file no longer has answers "conflict".
+ * Methods reject with `Error("folder-missing")` when the folder can't be
+ * reached any more (moved, or access taken back).
+ */
+export type SyncFolder = {
+  /** Shows the system's folder picker. Call it from the click handler. Null if cancelled. */
+  pick(): Promise<{ name: string } | null>;
+  read(): Promise<{ text: string; version: string } | null>;
+  /** `ifVersion` null: only if there's no file yet. */
+  write(text: string, ifVersion: string | null): Promise<"ok" | "conflict">;
+  remove(): Promise<void>;
+  /** Forgets the folder (and gives up access to it). */
+  forget(): Promise<void>;
+};
+
 /**
  * A message channel between the reader and the Reddit page, for a host that
  * shows the reader outside the page (see `PageHost.readerView`). It carries the
@@ -249,6 +272,8 @@ export type ReaderHost = {
   notifications?: InboxNotifications;
   /** Absent when the host can't sign in to storage services; Settings then has no Sync. */
   cloud?: CloudAuth;
+  /** Absent when the host can't keep a picked folder (the browser extension). */
+  syncFolder?: SyncFolder;
   /**
    * The host's own back control (Android's back gesture), for a host whose
    * back doesn't reach the reader's history. The listener returns whether the

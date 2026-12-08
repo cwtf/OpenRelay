@@ -100,12 +100,13 @@ More than one account per site, switched from the drawer's header (Relay's accou
 
 ### Cloud sync
 
-Settings › Sync across devices (`screens/SyncScreen.tsx`) syncs muted communities (every site's `muted-communities@host` key) and saved media through Google Drive, OneDrive, Dropbox or GitHub. Plan and registrations: `docs/cloud-sync-plan.md`.
+Settings › Sync across devices (`screens/SyncScreen.tsx`) syncs muted communities (every site's `muted-communities@host` key) and saved media through a synced folder (desktop and Android) or Google Drive, OneDrive, Dropbox or GitHub. Plan and registrations: `docs/cloud-sync-plan.md`.
 
 - `lib/syncState.ts` (pure, tested): the file (`openrelay-sync.json`) and the three-way merge of the base (what the service held after this device's last sync, kept in `cloud-sync`), local and remote. Removals need no tombstones, so code that changes the lists doesn't know about sync. Anything read from a service goes through `parseMuted`/`parseSavedMedia`.
 - `lib/syncBackends.ts`: one `SyncBackend` per service, each limited to its app folder (GitHub: one private repo, checked before every read and write) with a conditional write (`conflict` makes `syncNow` read and merge again once).
 - `lib/cloudAuth.ts`: OAuth with PKCE (Google in the extension uses the token response and silent re-auth, having no secret), GitHub's device flow, and pasted tokens. Client IDs come from `__OPENRELAY_CLOUD__` (`tools/build.mjs`, from `cloud.config.json` or `OPENRELAY_*` variables); a service without one isn't offered.
 - `lib/cloudSync.ts`: the flow, `useCloudSync`, and writing results back through `replaceMuted`/`replaceSaved` (their caches don't watch storage).
+- A synced folder is the optional `ReaderHost.syncFolder` (`SyncFolder`): the host picks a folder the viewer's own sync app keeps in sync and reads/writes only `openrelay-sync.json` there, versioned by content hash; it is itself the `SyncBackend`. The desktop app keeps the path in `openrelay-cloud.json` (`folder:path`); Android uses the Storage Access Framework with a persisted grant (`folder:uri` in `cloud.json`). The extension has none.
 - The host's `ReaderHost.cloud` (`CloudAuth`) opens sign-in pages, sends token requests only to `CLOUD_POST_URLS` (mirrored in `main.js` and `MainActivity.kt`) and keeps tokens out of `HostStorage`: `openrelay-cloud:` keys in the extension (via the optional `identity` permission, required in Firefox's manifest), `openrelay-cloud.json` with `safeStorage` on desktop (sign-in back on `127.0.0.1:53682`), `cloud.json` on Android (back at `io.github.cwtf.openrelay:/oauth`).
 
 ### Android inbox notifications

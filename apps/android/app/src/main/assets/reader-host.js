@@ -109,6 +109,15 @@
       enable: () => call("notifications.enable"),
       disable: () => call("notifications.disable").then(() => undefined),
     }),
+    // Cloud sync through a folder picked with Android's picker, which the
+    // viewer's own sync app (Dropbox, OneDrive, Syncthing…) keeps in sync.
+    syncFolder: Object.freeze({
+      pick: () => call("folder.pick"),
+      read: () => call("folder.read"),
+      write: (text, ifVersion) => call("folder.write", { text, ifVersion }),
+      remove: () => call("folder.remove").then(() => undefined),
+      forget: () => call("folder.forget").then(() => undefined),
+    }),
     // Cloud sync's sign-in: a Custom Tab, back at the app's own address. The
     // app sends the token requests and keeps the tokens.
     cloud: Object.freeze({

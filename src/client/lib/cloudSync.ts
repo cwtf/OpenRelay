@@ -6,7 +6,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { readerHost } from "../../hosts/reader";
-import type { CloudAuth, CloudProvider } from "../../hosts/types";
+import type { CloudAuth, CloudProvider, SyncFolder } from "../../hosts/types";
 import {
   CloudAuthError,
   availableProviders,
@@ -55,7 +55,14 @@ const MUTED_KEY = "muted-communities";
 
 const CLIENTS: CloudClients = __OPENRELAY_CLOUD__;
 
-export const SERVICE: Record<CloudProvider, { name: string; where: string }> = {
+/** A storage service, or a folder the viewer's own sync app keeps in sync. */
+export type SyncService = CloudProvider | "folder";
+
+export const SERVICE: Record<SyncService, { name: string; where: string }> = {
+  folder: {
+    name: "A synced folder",
+    where: "Your Dropbox, OneDrive, Google Drive or Syncthing folder. No sign-in",
+  },
   google: { name: "Google Drive", where: "A hidden app folder only OpenRelay can open" },
   microsoft: { name: "Microsoft OneDrive", where: "Apps › OpenRelay, in your OneDrive" },
   dropbox: { name: "Dropbox", where: "Apps › OpenRelay, in your Dropbox" },
@@ -63,9 +70,11 @@ export const SERVICE: Record<CloudProvider, { name: string; where: string }> = {
 };
 
 export type SyncState = {
-  provider: CloudProvider | null;
+  provider: SyncService | null;
   /** GitHub: `owner/name`. */
   repo: string | null;
+  /** A synced folder: its name, as the host shows it. */
+  folder: string | null;
   parts: SyncParts;
   onOpen: boolean;
   /** What the service held after this device's last sync; null before the first. */
@@ -78,6 +87,7 @@ export type SyncState = {
 const DEFAULTS: SyncState = {
   provider: null,
   repo: null,
+  folder: null,
   parts: { muted: true, savedMedia: true },
   onOpen: false,
   base: null,
@@ -86,14 +96,15 @@ const DEFAULTS: SyncState = {
   lastError: "",
 };
 
-const PROVIDERS: readonly string[] = ["google", "microsoft", "dropbox", "github"];
+const PROVIDERS: readonly string[] = ["folder", "google", "microsoft", "dropbox", "github"];
 
 const parseState = (value: unknown): SyncState => {
   const entry = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const parts = (entry.parts ?? {}) as Record<string, unknown>;
   return {
-    provider: PROVIDERS.includes(entry.provider as string) ? (entry.provider as CloudProvider) : null,
+    provider: PROVIDERS.includes(entry.provider as string) ? (entry.provider as SyncService) : null,
     repo: typeof entry.repo === "string" ? entry.repo : null,
+    folder: typeof entry.folder === "string" ? entry.folder : null,
     parts: { muted: parts.muted !== false, savedMedia: parts.savedMedia !== false },
     onOpen: entry.onOpen === true,
     base: entry.base && typeof entry.base === "object" ? parseLists(entry.base) : null,
@@ -135,11 +146,15 @@ export const useCloudSync = (): SyncState & { busy: boolean } => {
 };
 
 const host = (): CloudAuth | null => readerHost().cloud ?? null;
+const folderHost = (): SyncFolder | null => readerHost().syncFolder ?? null;
 
 /** The services this app can sync through; empty hides Sync from Settings. */
-export const cloudServices = (): CloudProvider[] => {
+export const cloudServices = (): SyncService[] => {
   const auth = host();
-  return auth ? availableProviders(auth.kind, CLIENTS) : [];
+  return [
+    ...(folderHost() ? (["folder"] as const) : []),
+    ...(auth ? availableProviders(auth.kind, CLIENTS) : []),
+  ];
 };
 
 /** "Synced 5m ago", for Settings and the Sync screen. */
@@ -201,8 +216,25 @@ async function accessToken(auth: CloudAuth, provider: CloudProvider): Promise<st
 
 export type ConnectResult = "connected" | "declined" | "failed" | "unavailable";
 
-const connected = (provider: CloudProvider, repo: string | null = null) =>
-  update({ provider, repo, base: null, lastSyncedAt: 0, lastResult: "", lastError: "" });
+const connected = (provider: SyncService, repo: string | null = null, folder: string | null = null) =>
+  update({ provider, repo, folder, base: null, lastSyncedAt: 0, lastResult: "", lastError: "" });
+
+/**
+ * Picks the synced folder with the system's picker. Call it straight from
+ * the click handler.
+ */
+export async function connectFolder(): Promise<ConnectResult> {
+  const folder = folderHost();
+  if (!folder) return "unavailable";
+  try {
+    const picked = await folder.pick();
+    if (!picked) return "declined";
+    connected("folder", null, picked.name);
+    return "connected";
+  } catch {
+    return "failed";
+  }
+}
 
 /**
  * Signs in to Google, Microsoft or Dropbox. Call it straight from the click
@@ -306,8 +338,9 @@ export async function pickGitHubRepo(repo: string): Promise<RepoResult> {
 /** Signs out of the service on this device. The lists stay. */
 export async function disconnect(): Promise<void> {
   const { provider } = syncState();
-  if (provider) await host()?.secrets.remove(provider).catch(() => undefined);
-  update({ provider: null, repo: null, base: null, lastSyncedAt: 0, lastResult: "", lastError: "" });
+  if (provider === "folder") await folderHost()?.forget().catch(() => undefined);
+  else if (provider) await host()?.secrets.remove(provider).catch(() => undefined);
+  update({ provider: null, repo: null, folder: null, base: null, lastSyncedAt: 0, lastResult: "", lastError: "" });
 }
 
 /** This device's lists: every site's muted communities and the saved media. */
@@ -350,7 +383,7 @@ export type SyncOutcome =
       combined: ReturnType<typeof listCounts>;
       onlyHere: ReturnType<typeof listCounts>;
     }
-  | { kind: "error"; reason: "signed-out" | "network" | "newer" | "public-repo" | "no-repo" | "failed" | "busy" };
+  | { kind: "error"; reason: "signed-out" | "network" | "newer" | "public-repo" | "no-repo" | "no-folder" | "failed" | "busy" };
 
 const errorText: Record<Exclude<SyncOutcome, { kind: "done" | "choose" }>["reason"], string> = {
   "signed-out": "Signed out. Connect again to sync",
@@ -358,14 +391,17 @@ const errorText: Record<Exclude<SyncOutcome, { kind: "done" | "choose" }>["reaso
   newer: "The synced lists come from a newer OpenRelay. Update OpenRelay to sync",
   "public-repo": "The repository is public. Make it private to sync",
   "no-repo": "The repository can't be found",
+  "no-folder": "The synced folder can't be reached. Pick it again",
   failed: "Sync failed. Nothing was changed",
   busy: "A sync is already running",
 };
 
 export const syncErrorText = (reason: keyof typeof errorText): string => errorText[reason];
 
-async function backend(auth: CloudAuth, state: SyncState): Promise<SyncBackend | null> {
-  const token = state.provider && (await accessToken(auth, state.provider));
+async function backend(state: SyncState): Promise<SyncBackend | null> {
+  if (state.provider === "folder") return folderHost();
+  const auth = host();
+  const token = auth && state.provider && (await accessToken(auth, state.provider));
   return token && state.provider
     ? backendFor(state.provider, token, { ...(state.repo ? { repo: state.repo } : {}), device: deviceName() })
     : null;
@@ -376,14 +412,13 @@ async function backend(auth: CloudAuth, state: SyncState): Promise<SyncBackend |
  * sync with lists on both sides stops at "choose" unless `first` says how.
  */
 export async function syncNow(first?: FirstSync): Promise<SyncOutcome> {
-  const auth = host();
   const current = syncState();
-  if (!auth || !current.provider) return { kind: "error", reason: "signed-out" };
+  if (!current.provider) return { kind: "error", reason: "signed-out" };
   if (busy) return { kind: "error", reason: "busy" };
   setBusy(true);
   try {
-    const service = await backend(auth, current);
-    if (!service) return fail("signed-out");
+    const service = await backend(current);
+    if (!service) return fail(current.provider === "folder" ? "no-folder" : "signed-out");
     for (let attempt = 0; attempt < 2; attempt++) {
       const file = await service.read();
       const parsed = file ? parseFile(file.text) : null;
@@ -432,6 +467,7 @@ export async function syncNow(first?: FirstSync): Promise<SyncOutcome> {
                 ? "no-repo"
                 : "failed",
       );
+    if (error instanceof Error && /folder-missing/.test(error.message)) return fail("no-folder");
     return fail("failed");
   } finally {
     setBusy(false);
@@ -445,11 +481,10 @@ function fail(reason: Exclude<SyncOutcome, { kind: "done" | "choose" }>["reason"
 
 /** Deletes the file from the service, for every device. This device keeps its lists. */
 export async function deleteRemote(): Promise<"ok" | "failed"> {
-  const auth = host();
   const current = syncState();
-  if (!auth || !current.provider) return "failed";
+  if (!current.provider) return "failed";
   try {
-    const service = await backend(auth, current);
+    const service = await backend(current);
     if (!service) return "failed";
     await service.remove();
     update({ base: null, lastSyncedAt: 0, lastResult: "", lastError: "" });
@@ -464,7 +499,7 @@ let openedOnce = false;
 /** "Sync when OpenRelay opens": once per reader, quietly, after the first sync. */
 export async function syncOnOpen(): Promise<SyncOutcome | null> {
   const current = syncState();
-  if (openedOnce || !current.onOpen || !current.provider || !current.base || !host()) return null;
+  if (openedOnce || !current.onOpen || !current.provider || !current.base) return null;
   openedOnce = true;
   return syncNow();
 }
