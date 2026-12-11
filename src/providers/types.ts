@@ -69,6 +69,8 @@ export type ReaderFeatures = {
   /** Voting, replying, saving, subscribing and the other `runAction` writes. */
   writes: boolean;
   inbox: boolean;
+  /** The drawer's Chats item, which opens the site's own chat page. */
+  chat: boolean;
   /** Messages to a community's moderators (`/r/name` as the recipient). */
   modmail: boolean;
   friends: boolean;

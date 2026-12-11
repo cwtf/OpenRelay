@@ -407,6 +407,14 @@ test("reads only the account name and picture, never the modhash", () => {
   assert.equal(normalizeAccount({}), null); // Signed out.
   assert.equal(normalizeAccount({ data: { name: "<bad name>" } }), null);
 });
+test("reads the unread chat count from new Reddit's chat badge", () => {
+  const me = { data: { name: "reader_1", inbox_count: 0 } };
+  assert.deepEqual(normalizeAccount(me, "13"), { name: "reader_1", chatCount: 13 });
+  // No badge (old Reddit), nothing unread, or anything that isn't a count.
+  for (const badge of [undefined, null, "", "0", "-2", "1.5", "13 ", "abc", "1234567"])
+    assert.deepEqual(normalizeAccount(me, badge), { name: "reader_1" }, String(badge));
+  assert.equal(normalizeAccount({}, "13"), null); // Signed out.
+});
 test("normalizes profile and moderator listings with reports", () => {
   const items = normalizeListing([
     {

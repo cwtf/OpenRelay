@@ -301,6 +301,8 @@ export type Account = {
   isMod?: boolean;
   /** Unread inbox items. */
   inboxCount?: number;
+  /** Unread chats, as new Reddit's page showed them when it loaded. */
+  chatCount?: number;
 };
 
 export type Prefs = {

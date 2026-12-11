@@ -840,6 +840,7 @@ export const redditReader: ReaderProvider = {
   features: {
     writes: true,
     inbox: true,
+    chat: true,
     modmail: true,
     friends: true,
     moderation: true,

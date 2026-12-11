@@ -20,7 +20,8 @@ import {
   useSubscriptions,
 } from "../lib/subscriptions";
 import { ensureAccount, useAccount } from "../lib/account";
-import { runAction, searchCommunities, site } from "../lib/api";
+import { openSource, runAction, searchCommunities, site } from "../lib/api";
+import { REDDIT_CHAT } from "../../extension/sources";
 import { compact as compactNumber } from "../lib/format";
 import { promptLogin, toast } from "../lib/platform";
 import { offlineAvailable, offlineFeed, useSaveProgress } from "../lib/offline";
@@ -1131,6 +1132,28 @@ export const Drawer = ({ onClosed }: DrawerProps) => {
                         {account.inboxCount > 99 ? "99+" : account.inboxCount}
                       </span>
                     ) : null,
+                  )
+                : null}
+              {site.features.chat
+                ? item(
+                    "chat",
+                    "Chats",
+                    () =>
+                      void openSource(REDDIT_CHAT).catch((error: unknown) =>
+                        toast(error instanceof Error ? error.message : "Could not open chats"),
+                      ),
+                    <>
+                      {account.chatCount ? (
+                        <span
+                          className="drawer-count"
+                          aria-label={`${account.chatCount} unread`}
+                        >
+                          {account.chatCount > 99 ? "99+" : account.chatCount}
+                        </span>
+                      ) : null}
+                      {/* Opens Reddit's own chat page, outside the reader. */}
+                      <Icon name="external" size={18} className="drawer-leaves" />
+                    </>,
                   )
                 : null}
               {account.isMod && site.features.moderation

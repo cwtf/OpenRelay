@@ -489,20 +489,28 @@ export function normalizeCommunity(s: Raw): Community | null {
       : {}),
   };
 }
-/** Name and profile picture from `/api/me.json`; null when signed out. */
-export function normalizeAccount(me: Raw): Account | null {
+/**
+ * Name and profile picture from `/api/me.json`; null when signed out.
+ * `chatBadge` is the `initial-count` of new Reddit's chat badge in the page
+ * header (`CHAT_BADGE`), which `/api/me.json` doesn't give.
+ */
+export function normalizeAccount(me: Raw, chatBadge?: string | null): Account | null {
   const d = me?.data;
   const name = String(d?.name ?? "");
   if (!/^[\w-]{3,20}$/.test(name)) return null;
   const icon = safeUrl(d.icon_img) || safeUrl(d.snoovatar_img);
   const unread = num(d.inbox_count);
+  const chats = /^\d{1,6}$/.test(chatBadge ?? "") ? Number(chatBadge) : 0;
   return {
     name,
     ...(icon ? { icon } : {}),
     ...(d.is_mod === true ? { isMod: true } : {}),
     ...(unread > 0 ? { inboxCount: Math.floor(unread) } : {}),
+    ...(chats > 0 ? { chatCount: chats } : {}),
   };
 }
+/** New Reddit's unread-chat badge in the page header (none on old Reddit). */
+export const CHAT_BADGE = "#header-action-item-chat-button-badge";
 export function parseRoute(href: string): PageRoute | null {
   if (providerOf(href) !== "reddit") return null;
   const url = new URL(href);

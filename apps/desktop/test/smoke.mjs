@@ -61,7 +61,7 @@ const comment = {
     },
   },
 };
-const fixture = `<!doctype html><html><head><title>Reddit fixture</title></head><body><h1>Original Reddit fixture</h1><shreddit-post id="t3_abc123" post-title="${post.title}" author="example_user" subreddit-prefixed-name="r/test" permalink="${post.permalink}" content-href="${post.url}" post-type="text" score="123" comment-count="2" created-timestamp="2023-11-14T22:13:20Z"><div slot="text-body">Loaded page text.</div></shreddit-post></body></html>`;
+const fixture = `<!doctype html><html><head><title>Reddit fixture</title></head><body><h1>Original Reddit fixture</h1><dynamic-badge id="header-action-item-chat-button-badge" initial-count="13" appearance="ALERT"></dynamic-badge><shreddit-post id="t3_abc123" post-title="${post.title}" author="example_user" subreddit-prefixed-name="r/test" permalink="${post.permalink}" content-href="${post.url}" post-type="text" score="123" comment-count="2" created-timestamp="2023-11-14T22:13:20Z"><div slot="text-body">Loaded page text.</div></shreddit-post></body></html>`;
 let deny = false;
 const writes = [];
 /** Every Reddit request: who sent it and with which session headers. */
@@ -614,6 +614,7 @@ try {
     [
       "Profile",
       "Inbox",
+      "Chats",
       "Moderator",
       "New Post",
       "Friends",
@@ -625,7 +626,8 @@ try {
     ],
   );
   assert.equal(await app.locator(".drawer .sub-row, .drawer .drawer-search").count(), 0);
-  assert.equal(await app.locator(".drawer-count").textContent(), "3");
+  // The inbox count from /api/me.json, the chat count from the page's badge.
+  assert.deepEqual(await app.locator(".drawer-count").allTextContents(), ["3", "13"]);
   // Relay's account header: the signed-in account's picture.
   assert.equal(
     await app.locator(".drawer-head img.avatar").getAttribute("src"),

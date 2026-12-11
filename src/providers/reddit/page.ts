@@ -2,7 +2,7 @@ import type { PageProvider, PageRequest } from "../types";
 import { apiAction, apiUpload, apiVote, csrfToken } from "./writes";
 import { decodeImage } from "../upload";
 import { forwardVote, readNativeVote, isThingId } from "./votes";
-import { allowedJsonPath, normalizeAccount, parseRoute } from "./reddit";
+import { allowedJsonPath, CHAT_BADGE, normalizeAccount, parseRoute } from "./reddit";
 import { allowedSearchPagePath, parseCommentSearchPage, parseSearchPage } from "./search";
 import { readHtmlPage, readSnapshot } from "./snapshot";
 import { allowedHtmlPath } from "./shreddit";
@@ -92,14 +92,18 @@ async function handle(
     return apiUpload(fetch, location.origin, decodeImage(payload?.file), csrfToken(document.cookie));
   }
   if (action === "me") {
-    // Only the name and picture reach the reader, never the session modhash.
+    // Only the name, picture and unread counts reach the reader, never the
+    // session modhash.
     const response = await fetch(new URL("/api/me.json", location.origin), {
       credentials: "same-origin",
       signal: AbortSignal.timeout(15000),
       headers: { Accept: "application/json" },
     });
     return response.ok
-      ? normalizeAccount(await response.json().catch(() => null))
+      ? normalizeAccount(
+          await response.json().catch(() => null),
+          document.querySelector(CHAT_BADGE)?.getAttribute("initial-count"),
+        )
       : null;
   }
   if (action === "snapshot") {

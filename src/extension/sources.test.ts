@@ -83,3 +83,15 @@ test("lets the tab go to the sign-in page, for adding an account, and nowhere ne
   ])
     assert.equal(sourceUrl(value), null, value);
 });
+
+test("lets the tab go to Reddit's chat, for the drawer's Chats item, and nowhere else there", () => {
+  assert.equal(sourceUrl("https://chat.reddit.com/"), "https://chat.reddit.com/");
+  for (const value of [
+    "https://chat.reddit.com/room/!abc:reddit.com",
+    "https://chat.reddit.com/?x=1",
+    "https://chat.reddit.com/#x",
+    "http://chat.reddit.com/",
+    "https://www.reddit.com/chat/",
+  ])
+    assert.equal(sourceUrl(value), null, value);
+});

@@ -125,7 +125,7 @@ async function receive(data: any) {
   try {
     let value: unknown;
     if (action === "navigate") {
-      // The source switcher: only Reddit's or a Lemmy instance's front page.
+      // The source switcher and Chats: only the pages `sourceUrl` allows.
       if (!active) throw new Error("OpenRelay is not active");
       const url = sourceUrl(path);
       if (!url) throw new Error("Invalid source");

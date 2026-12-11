@@ -2612,6 +2612,16 @@ button.post-action {
   color: var(--text-2);
 }
 
+/* Marks a drawer item that leaves the reader for the site's own page. */
+.drawer-item .icon.drawer-leaves {
+  flex: none;
+  color: var(--text-3);
+}
+
+.drawer-count + .icon.drawer-leaves {
+  margin-left: -6px;
+}
+
 .drawer-item.is-active {
   background: var(--primary-soft);
   color: var(--on-primary-soft);

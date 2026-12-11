@@ -422,6 +422,7 @@ export const lemmyReader: ReaderProvider = {
   features: {
     writes: true,
     inbox: true,
+    chat: false,
     modmail: false,
     friends: false,
     moderation: false,
