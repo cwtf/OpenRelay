@@ -3582,6 +3582,20 @@ button.appbar-title {
   text-align: left;
 }
 
+.muted-mode {
+  padding: 12px 16px 0;
+}
+
+/* Synced: where a muted community is, until the next sync. */
+.muted-where {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
 .friend-main .label {
   overflow: hidden;
   text-overflow: ellipsis;

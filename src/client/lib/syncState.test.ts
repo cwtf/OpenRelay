@@ -9,6 +9,7 @@ import {
   mergeMuted,
   mergeSaved,
   parseFile,
+  planSiteMutes,
   planSync,
   type SyncLists,
 } from "./syncState.ts";
@@ -131,4 +132,28 @@ test("changes are counted and described", () => {
     "2 muted communities added, 1 muted community removed, 1 GIF or image added",
   );
   assert.deepEqual(listCounts(after), { muted: 3, sites: 2, saved: 2 });
+});
+
+test("syncing with the site's muted list copies changes both ways", () => {
+  // Muted here since the last sync: a; unmuted here: b. On the site: c added, d removed.
+  const plan = planSiteMutes(["b", "d", "e"], ["a", "d", "e"], ["b", "c", "e"], false);
+  assert.deepEqual(plan, {
+    merged: ["a", "c", "e"],
+    muteThere: ["a"],
+    unmuteThere: ["b"],
+    addedHere: ["c"],
+    removedHere: ["d"],
+  });
+});
+
+test("a first or partial sync with the site only combines the lists", () => {
+  const expected = {
+    merged: ["a", "B", "c"],
+    muteThere: ["a"],
+    unmuteThere: [],
+    addedHere: ["c"],
+    removedHere: [],
+  };
+  assert.deepEqual(planSiteMutes(null, ["a", "B"], ["b", "c"], false), expected);
+  assert.deepEqual(planSiteMutes(["a", "b", "c"], ["a", "B"], ["b", "c"], true), expected);
 });

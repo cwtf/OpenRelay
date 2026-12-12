@@ -204,4 +204,12 @@ export type ReaderProvider = {
    * post, when the site said.
    */
   uploadImage(file: Blob): Promise<{ markdown: string; ref: string; url?: string }>;
+  /**
+   * The signed-in account's muted communities on the site itself, for a site
+   * that keeps such a list (Reddit). `partial`: the site has more than it listed.
+   */
+  siteMutes?: {
+    list(): Promise<{ names: string[]; partial: boolean }>;
+    mute(name: string, muted: boolean): Promise<void>;
+  };
 };

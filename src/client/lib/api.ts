@@ -52,6 +52,7 @@ export const site = {
   communityUrl: provider.communityUrl,
   loginUrl: provider.loginUrl,
   searchPageUrl: provider.searchPageUrl,
+  siteMutes: provider.siteMutes,
 };
 export const {
   fetchInit,

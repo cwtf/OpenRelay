@@ -894,4 +894,8 @@ export const redditReader: ReaderProvider = {
   fetchWiki,
   runAction,
   uploadImage,
+  siteMutes: {
+    list: () => bridge("muted", undefined, { op: "list" }),
+    mute: (name, muted) => bridge("muted", undefined, { op: muted ? "mute" : "unmute", name }),
+  },
 };

@@ -6,6 +6,7 @@ import { allowedJsonPath, CHAT_BADGE, normalizeAccount, parseRoute } from "./red
 import { allowedSearchPagePath, parseCommentSearchPage, parseSearchPage } from "./search";
 import { readHtmlPage, readSnapshot } from "./snapshot";
 import { allowedHtmlPath } from "./shreddit";
+import { apiMute, parseMutedState } from "./mutes";
 
 /**
  * Reddit's half of the page bridge, in the content script on Reddit's
@@ -90,6 +91,25 @@ async function handle(
     if (!active) throw new Error("OpenRelay is not active");
     // The CSRF token, like the modhash, stays in the content script.
     return apiUpload(fetch, location.origin, decodeImage(payload?.file), csrfToken(document.cookie));
+  }
+  if (action === "muted") {
+    // Reddit's own muted list lives on new Reddit's settings page.
+    if (location.hostname !== "www.reddit.com")
+      throw new Error("Reddit's muted communities work only on www.reddit.com.");
+    if (payload?.op === "list") {
+      const response = await read("/settings/preferences", "text/html");
+      if (!response.headers.get("content-type")?.includes("html"))
+        throw new Error("Sign in to Reddit first.");
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      // Only the names reach the reader, never the page.
+      return parseMutedState(page.querySelector("settings-preferences")?.getAttribute("initialState"));
+    }
+    if (payload?.op === "mute" || payload?.op === "unmute") {
+      if (!active) throw new Error("OpenRelay is not active");
+      await apiMute(fetch, location.origin, payload.name, payload.op === "mute", csrfToken(document.cookie));
+      return true;
+    }
+    throw new Error("Unsupported request");
   }
   if (action === "me") {
     // Only the name, picture and unread counts reach the reader, never the

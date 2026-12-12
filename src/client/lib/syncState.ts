@@ -116,6 +116,42 @@ export function mergeMuted(
   );
 }
 
+/** What syncing this device's muted list with the site's own (Reddit's) changes. */
+export type SiteMutePlan = {
+  /** Both lists after the sync. */
+  merged: string[];
+  muteThere: string[];
+  unmuteThere: string[];
+  addedHere: string[];
+  removedHere: string[];
+};
+
+const missingFrom = (list: readonly string[], other: readonly string[]): string[] => {
+  const keys = new Set(other.map(muteKey));
+  return list.filter((name) => !keys.has(muteKey(name)));
+};
+
+/**
+ * `mergeMuted` against the site's list. When the site listed only part of
+ * it (`partial`), a name it left out may still be muted there, so nothing
+ * is removed on either side: the lists are combined.
+ */
+export function planSiteMutes(
+  base: readonly string[] | null,
+  local: readonly string[],
+  remote: readonly string[],
+  partial: boolean,
+): SiteMutePlan {
+  const merged = mergeMuted(partial ? null : base, local, remote);
+  return {
+    merged,
+    muteThere: missingFrom(merged, remote),
+    unmuteThere: missingFrom(remote, merged),
+    addedHere: missingFrom(merged, local),
+    removedHere: missingFrom(local, merged),
+  };
+}
+
 /** The fuller of two entries for the same item: local's, with what only remote knows. */
 const fuller = (local: SavedMedia, remote: SavedMedia): SavedMedia => ({
   ...local,

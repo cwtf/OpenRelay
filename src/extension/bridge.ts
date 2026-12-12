@@ -64,6 +64,7 @@ export function bridge<T>(
     | "me"
     | "action"
     | "upload"
+    | "muted"
     | "navigate",
   path?: string,
   payload?: {
@@ -75,6 +76,8 @@ export function bridge<T>(
     args?: Record<string, unknown>;
     file?: ImagePayload;
     cursor?: string;
+    /** `muted`: a community to mute or unmute. */
+    name?: string;
     /** `search-page`: read comment results instead of posts. */
     kind?: "comments";
   },
