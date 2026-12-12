@@ -76,7 +76,7 @@ try {
         cdnPlaylists.push(url.search);
       const [, id, file] = url.pathname.split('/');
       const headers = { 'access-control-allow-origin': '*' };
-      if (!names.includes(id) || !/^[\w.-]+$/.test(file) ||
+      if (!names.includes(id) || !/^[\w.-]+$/.test(file) || file === 'DASHPlaylist.mpd' ||
           (['broken', 'cdnfallback'].includes(id) && file.endsWith('.m3u8')) ||
           (id === 'noaudio' && file === 'stream_1.m3u8') || id === 'unplayable')
         return route.fulfill({ status: 404, headers, body: '' });

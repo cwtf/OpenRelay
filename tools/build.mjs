@@ -63,6 +63,15 @@ await copyFile(
 await cp(resolve(root, "public/icons"), resolve(root, "dist/icons"), {
   recursive: true,
 });
+const mediabunny = JSON.parse(
+  await readFile(resolve(root, "node_modules/mediabunny/package.json"), "utf8"),
+);
+await writeFile(
+  resolve(root, "dist/mediabunny-license.txt"),
+  `Mediabunny ${mediabunny.version} (MPL 2.0)\n` +
+    `Source: https://github.com/Vanilagy/mediabunny/tree/v${mediabunny.version}\n\n` +
+    await readFile(resolve(root, "node_modules/mediabunny/LICENSE"), "utf8"),
+);
 // Firefox gets the same files in dist-firefox/. Its MV3 has no background
 // service worker, only event-page scripts, and it needs a fixed add-on ID
 // (keep it unchanged once published, or updates won't reach installs).

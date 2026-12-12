@@ -1,3 +1,5 @@
+import { muxAudioVideo } from './mp4.ts';
+
 /**
  * Reddit's Cloudflare video host can omit CORS headers even on a successful
  * playlist response. HLS.js must read the playlist and its relative segments
@@ -44,7 +46,7 @@ type Track = {
 export const streamsFromPlaylist = (
   mpd: string,
   base: string,
-): { master: string; mp4: string } | null => {
+): { master: string; mp4: string; audio: string | null } | null => {
   const video: Track[] = [];
   const audio: Track[] = [];
   for (const set of mpd.match(/<AdaptationSet\b[\s\S]*?<\/AdaptationSet>/g) ??
@@ -97,5 +99,55 @@ export const streamsFromPlaylist = (
       playlist(track),
     );
   }
-  return { master: lines.join('\n') + '\n', mp4: base + best(video).name };
+  return {
+    master: lines.join('\n') + '\n',
+    mp4: base + best(video).name,
+    audio: sound && base + sound.name,
+  };
+};
+
+const fetchBytes = async (url: string, max = Infinity): Promise<Uint8Array> => {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (Number(response.headers.get('content-length')) > max) throw new Error('Too large');
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length > max) throw new Error('Too large');
+  return bytes;
+};
+
+/** Fetches a Reddit MP4 (or HLS source) and joins its separate audio for saving. */
+export const redditVideo = async (
+  url: string,
+  max = Infinity,
+): Promise<{ data: Uint8Array; name: string; silent: boolean } | null> => {
+  const id = redditVideoId(url);
+  if (!id) return null;
+  const playlist = redditDashUrl(id);
+  const base = new URL('.', playlist).href;
+  const streams = await fetch(playlist)
+    .then(async (response) => response.ok ? streamsFromPlaylist(await response.text(), base) : null)
+    .catch(() => null);
+  const direct = videoPlaybackUrl(url);
+  const candidates = new Set(
+    /\.m3u8$/i.test(new URL(direct).pathname)
+      ? [streams?.mp4]
+      : [direct, streams?.mp4],
+  );
+  const audioRequest = streams?.audio && fetchBytes(streams.audio).catch(() => null);
+  const name = `${id}.mp4`;
+  let fallback: Uint8Array | null = null;
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const data = await fetchBytes(candidate, max).catch(() => null);
+    if (!data) continue;
+    const audio = await audioRequest;
+    if (!audio) return { data, name, silent: streams?.audio !== null };
+    try {
+      return { data: await muxAudioVideo(data, audio), name, silent: false };
+    } catch {
+      // Reddit's fallback MP4 can differ from the fragmented video in the manifest.
+      fallback ??= data;
+    }
+  }
+  return fallback && { data: fallback, name, silent: true };
 };

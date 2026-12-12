@@ -24,7 +24,8 @@ import {
 } from "./offlineStore";
 import { pickUnsaved, type FeedPage } from "./offlinePick";
 import { saveState, type SaveProgress, type SaveState } from "./saveProgress";
-import { redditVideo, toast } from "./platform";
+import { toast } from "./platform";
+import { redditVideo } from "./video";
 import { hiddenPosts } from "./storage";
 
 export { offlineMode };

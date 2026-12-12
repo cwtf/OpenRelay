@@ -826,13 +826,14 @@ export const MediaViewer = ({ spec, onClosed }: MediaViewerProps) => {
             </button>
           </>
         ) : null}
-        {current?.kind === 'video' && current.mp4 ? (
+        {current?.kind === 'video' &&
+        (current.mp4 || redditVideoId(current.hls)) ? (
           <button
             type="button"
             className="icon-btn"
             aria-label="Download video"
             title="Download video"
-            onClick={() => void downloadVideo(current.mp4!)}
+            onClick={() => void downloadVideo((current.mp4 ?? current.hls)!)}
           >
             <Icon name="download" />
           </button>

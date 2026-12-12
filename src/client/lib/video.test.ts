@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { BufferSource, EncodedPacketSink, Input, MP4 } from 'mediabunny';
 import {
+  redditVideo,
   redditVideoId,
   streamsFromPlaylist,
   videoPlaybackUrl,
@@ -22,6 +25,7 @@ const base = 'https://v.redd.it/t7qb6f1uez0i1/';
 test('a v.redd.it DASH playlist gives an unsigned HLS master with sound, and the best file', () => {
   const streams = streamsFromPlaylist(cmaf, base);
   assert.equal(streams?.mp4, base + 'CMAF_720.mp4');
+  assert.equal(streams?.audio, base + 'CMAF_AUDIO_128.mp4');
   assert.equal(
     streams?.master,
     [
@@ -47,12 +51,82 @@ test('a silent or older DASH playlist, and unusable ones', () => {
     <Representation bandwidth="2" mimeType="audio/mp4"><BaseURL>DASH_audio.mp4</BaseURL></Representation></AdaptationSet></Period></MPD>`;
   const old = streamsFromPlaylist(older, base)!;
   assert.equal(old.mp4, base + 'DASH_480.mp4');
+  assert.equal(old.audio, base + 'DASH_audio.mp4');
   assert.match(old.master, /URI="https:\/\/v\.redd\.it\/t7qb6f1uez0i1\/DASH_audio\.m3u8"/);
   assert.match(old.master, /#EXT-X-STREAM-INF:BANDWIDTH=3,AUDIO="audio"\n/);
   // Only plain file names in the video's own folder.
   assert.equal(streamsFromPlaylist(cmaf.replaceAll(/CMAF_\d+\.mp4/g, '../x.mp4'), base), null);
   assert.equal(streamsFromPlaylist('<Error><Code>AccessDenied</Code></Error>', base), null);
   assert.equal(streamsFromPlaylist('', base), null);
+});
+
+test('saving uses the DASH video when Reddit supplies a stale or unmergeable fallback', async (t) => {
+  const fixture = (file: string) =>
+    readFileSync(new URL(`../../../tools/fixtures/video/${file}`, import.meta.url));
+  const track = (id: number, parts: number) => Buffer.concat([
+    fixture(`init_${id}.mp4`),
+    ...Array.from({ length: parts }, (_, i) => fixture(`part_${id}_${i}.m4s`)),
+  ]);
+  const audioTrack = track(1, 4);
+  const audioPackets = async (data: Uint8Array) => {
+    const input = new Input({ source: new BufferSource(data), formats: [MP4] });
+    try {
+      const audio = await input.getPrimaryAudioTrack();
+      assert.ok(audio);
+      const packets = [];
+      for await (const packet of new EncodedPacketSink(audio).packets()) {
+        packets.push({
+          data: Buffer.from(packet.data),
+          timestamp: Math.round(packet.timestamp * 44100),
+        });
+      }
+      return packets;
+    } finally {
+      input.dispose();
+    }
+  };
+  const expectedAudio = await audioPackets(audioTrack);
+  assert.ok(expectedAudio.length);
+  const requested: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const file = url.slice(base.length);
+    requested.push(file);
+    switch (file) {
+      case 'DASHPlaylist.mpd': return new Response(cmaf);
+      case 'CMAF_720.mp4': return new Response(track(0, 3));
+      case 'CMAF_AUDIO_128.mp4': return new Response(audioTrack);
+      case 'fallback.mp4': return new Response('Invalid video response');
+      default: return new Response(null, { status: 403 });
+    }
+  });
+
+  for (const file of ['DASH_360.mp4?source=fallback', 'fallback.mp4', 'HLSPlaylist.m3u8?a=1']) {
+    requested.length = 0;
+    const saved = await redditVideo(base + file);
+    assert.equal(saved?.silent, false);
+    assert.deepEqual(await audioPackets(saved.data), expectedAudio);
+    const bytes = Buffer.from(saved.data);
+    const boxes = [];
+    for (let offset = 0; offset < bytes.length;) {
+      const size = bytes.readUInt32BE(offset);
+      assert.ok(size >= 8 && offset + size <= bytes.length);
+      boxes.push(bytes.toString('ascii', offset + 4, offset + 8));
+      offset += size;
+    }
+    assert.deepEqual(boxes, ['ftyp', 'moov', 'mdat'], 'saved MP4 is not fragmented');
+    assert.equal(requested.filter((name) => name === 'DASHPlaylist.mpd').length, 1);
+    assert.ok(requested.includes('CMAF_720.mp4'));
+  }
+});
+
+test('saving distinguishes a silent source from an unreadable manifest', async (t) => {
+  const silent = cmaf.replace(/<AdaptationSet contentType="audio"[\s\S]*?<\/AdaptationSet>/, '');
+  let manifest = silent;
+  t.mock.method(globalThis, 'fetch', async (url: string) =>
+    new Response(url.endsWith('.mpd') ? manifest : new Uint8Array([1, 2, 3])));
+  assert.equal((await redditVideo(base + 'CMAF_720.mp4'))?.silent, false);
+  manifest = '<Error><Code>AccessDenied</Code></Error>';
+  assert.equal((await redditVideo(base + 'CMAF_720.mp4'))?.silent, true);
 });
 
 test('the v.redd.it video a URL belongs to', () => {
