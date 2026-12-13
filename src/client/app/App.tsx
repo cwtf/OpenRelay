@@ -35,7 +35,8 @@ import {
 import { paneLayout, setSelectedPost, useWindowSize } from "../lib/panes";
 import { installRipple } from "../lib/ripple";
 import { recentCommunities } from "../lib/site";
-import { ensureAccount } from "../lib/account";
+import { ensureAccount, useAccount } from "../lib/account";
+import { syncMutesOnOpen } from "../lib/muted";
 import { ensureSubscriptions } from "../lib/subscriptions";
 import { offlineMode } from "../lib/offline";
 import { loadOfflineIndex } from "../lib/offlineStore";
@@ -743,6 +744,12 @@ const Reader = ({ init }: { init: InitResponse }) => {
       openSheet,
     ],
   );
+
+  // Muted communities follow the account's Reddit list: synced once per account per open.
+  const accountName = useAccount()?.name;
+  useEffect(() => {
+    if (!offlineMode) syncMutesOnOpen();
+  }, [accountName]);
 
   // Settings' "Sync when OpenRelay opens": once, quietly unless something changed.
   useEffect(() => {

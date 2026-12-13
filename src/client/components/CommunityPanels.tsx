@@ -11,7 +11,7 @@ import { compact } from "../lib/format";
 import { copyText, toast } from "../lib/platform";
 import { refreshSubscriptions } from "../lib/subscriptions";
 import { isLemmyName } from "../lib/hybrid";
-import { isMuted, muteCommunity, unmuteCommunity } from "../lib/muted";
+import { isMuted, muteCommunity, muteHint, unmuteCommunity } from "../lib/muted";
 import { RulesSheet } from "../screens/AccountScreens";
 import { Avatar, updateAbout, useAbout } from "../screens/FeedScreen";
 import { Icon } from "./Icon";
@@ -157,7 +157,7 @@ export const CommunityMenu = ({ sub, onClosed }: { sub: string; onClosed: () => 
               <SheetItem
                 icon="block"
                 label="Mute"
-                hint="Leave its posts out of other feeds, only on this device"
+                hint={muteHint(sub)}
                 onClick={run(() => {
                   muteCommunity(sub);
                   toast(`Muted ${site.communityLabel(sub)}`);

@@ -105,3 +105,40 @@ export const mutedChanges = (
     removed: [...was].filter((key) => !now.has(key)).length,
   };
 };
+
+// -- Each account's own list
+
+const LIST = "muted-communities";
+
+/**
+ * The storage key of an account's list (`""`: signed out, the list kept
+ * before lists were per account). `site` is `siteKey("")`: "" on Reddit,
+ * `@host` on a Lemmy instance.
+ */
+export const mutedListKey = (account: string, site: string): string =>
+  account ? `${LIST}:${muteKey(account)}${site}` : `${LIST}${site}`;
+
+/** Whose list a storage key holds on `site` ("" signed out), or null if it isn't one. */
+export function mutedListOwner(key: string, site: string): string | null {
+  if (key === `${LIST}${site}`) return "";
+  if (!key.startsWith(`${LIST}:`) || !key.endsWith(site)) return null;
+  const account = key.slice(LIST.length + 1, key.length - site.length);
+  return /^[a-z0-9_-]{1,64}$/.test(account) ? account : null;
+}
+
+/**
+ * What still has to reach the site: `base` is the site's list as last
+ * known. A hybrid feed's `name@host` is never the site's, so never waits.
+ */
+export function waitingChanges(
+  base: readonly string[],
+  local: readonly string[],
+): { mute: string[]; unmute: string[] } {
+  const ours = (list: readonly string[]) => list.filter((name) => !name.includes("@"));
+  const there = mutedSet(base);
+  const here = mutedSet(local);
+  return {
+    mute: ours(local).filter((name) => !there.has(muteKey(name))),
+    unmute: ours(base).filter((name) => !here.has(muteKey(name))),
+  };
+}

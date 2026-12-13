@@ -17,7 +17,6 @@ import {
   listGitHubRepos,
   pasteGitHubToken,
   pickGitHubRepo,
-  setParts,
   setSyncOnOpen,
   startGitHub,
   syncErrorText,
@@ -107,16 +106,10 @@ const ChooseView = () => {
       <div className="scroller sync-screen">
         <p className="sheet-text">
           Keep these the same on every device where you use OpenRelay. Sync runs when you press Sync
-          now, or when OpenRelay opens if you turn that on.
+          now, or when OpenRelay opens if you turn that on. Muted communities sync with your Reddit
+          account instead.
         </p>
         <div className="sync-what">
-          <div>
-            <Icon name="block" size={20} />
-            <span className="label">
-              Muted communities
-              <small>Reddit's and each Lemmy instance's</small>
-            </span>
-          </div>
           <div>
             <Icon name="star" size={20} />
             <span className="label">
@@ -221,19 +214,6 @@ const ConnectedView = () => {
             </span>
           </p>
         </div>
-        <div className="sheet-section">What to sync</div>
-        <Toggle
-          label="Muted communities"
-          hint="Every site's list"
-          value={sync.parts.muted}
-          onChange={(muted) => setParts({ ...sync.parts, muted })}
-        />
-        <Toggle
-          label="Saved GIFs and images"
-          hint="Up to 200"
-          value={sync.parts.savedMedia}
-          onChange={(savedMedia) => setParts({ ...sync.parts, savedMedia })}
-        />
         <div className="sheet-section">When</div>
         <Toggle
           label="Sync when OpenRelay opens"
@@ -317,10 +297,7 @@ const DeleteSyncSheet = ({ name, onClosed }: { name: string; onClosed: () => voi
   </Sheet>
 );
 
-const counts = (value: { muted: number; sites: number; saved: number }) =>
-  `${plural(value.muted, "muted community", "muted communities")}${
-    value.sites > 1 ? ` on ${value.sites} sites` : ""
-  }, ${plural(value.saved, "GIF or image", "GIFs and images")}`;
+const counts = (value: { saved: number }) => plural(value.saved, "GIF or image", "GIFs and images");
 
 /** A first sync with lists on both sides: combine them, or keep one side's. */
 const FirstSyncSheet = ({
@@ -365,8 +342,8 @@ const FirstSyncSheet = ({
             icon="download"
             label={sync.provider === "folder" ? "Use the folder's lists" : `Use ${name}'s lists`}
             hint={
-              lost.muted || lost.saved
-                ? `Replaces this device's. Removed here: ${counts({ ...lost, sites: 0 })}`
+              lost.saved
+                ? `Replaces this device's. Removed here: ${counts(lost)}`
                 : "Replaces this device's. Nothing here is removed"
             }
             selected={choice === "remote"}

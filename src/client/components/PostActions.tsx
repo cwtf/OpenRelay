@@ -13,7 +13,7 @@ import {
 import { currentAccount } from "../lib/account";
 import { hiddenPosts, readPosts } from "../lib/storage";
 import { markRead, markUnread } from "../lib/readState";
-import { muteCommunity } from "../lib/muted";
+import { muteCommunity, muteHint } from "../lib/muted";
 import {
   offlineAvailable,
   offlineMode,
@@ -137,7 +137,7 @@ export const openPostActions = (
               <SheetItem
                 icon="block"
                 label={`Mute ${site.communityLabel(post.subreddit)}`}
-                hint="Leave its posts out of other feeds, only on this device"
+                hint={muteHint(post.subreddit)}
                 onClick={run(() => {
                   muteCommunity(post.subreddit);
                   toast(`Muted ${site.communityLabel(post.subreddit)}`);

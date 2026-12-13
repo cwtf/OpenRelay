@@ -392,7 +392,7 @@ export const SettingsSheet = ({ onClosed }: { onClosed: () => void }) => {
                   <span className="hint">
                     {sync.provider
                       ? `${SERVICE[sync.provider].name} · ${lastSynced(sync.lastSyncedAt)}`
-                      : "Not connected. Keep muted communities and saved GIFs the same everywhere"}
+                      : "Not connected. Keep saved GIFs and images the same everywhere"}
                   </span>
                 </span>
                 <Icon name="chevronRight" size={20} />

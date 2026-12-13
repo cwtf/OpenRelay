@@ -1,6 +1,6 @@
 /**
- * Cloud sync: the pure parts. The file kept with a storage service, and the
- * three-way merge of what a device had at its last sync (the base), what it
+ * Cloud sync of saved GIFs and images: the pure parts. The file kept with a
+ * storage service, and the three-way merge of what a device had at its last sync (the base), what it
  * has now (local) and what the service holds now (remote). Removals and
  * additions made anywhere survive, so nothing that changes the lists has to
  * record what it removed.
@@ -17,11 +17,13 @@ export const SYNC_FORMAT = "openrelay-sync";
 export const SYNC_VERSION = 1;
 export const SYNC_FILE = "openrelay-sync.json";
 
-/** What's synced. `muted` is keyed by site: `reddit`, or a Lemmy instance's host. */
+/** What's synced. */
 export type SyncLists = {
-  muted: Record<string, string[]>;
   savedMedia: SavedMedia[];
 };
+
+/** Muted communities by site, as older versions synced them. */
+export type MutedSites = Record<string, string[]>;
 
 export type SyncFile = SyncLists & {
   format: typeof SYNC_FORMAT;
@@ -29,20 +31,23 @@ export type SyncFile = SyncLists & {
   updatedAt: string;
   /** Which device wrote it, as Settings names it ("Chrome on Windows"). */
   device: string;
+  /**
+   * Muted communities now sync with Reddit, not here. Older versions still
+   * sync them, so the file keeps what they wrote: a file without them would
+   * read as "all unmuted" to them.
+   */
+  muted?: MutedSites;
 };
-
-/** Which lists a device syncs. One turned off is left as it is on both sides. */
-export type SyncParts = { muted: boolean; savedMedia: boolean };
 
 const SITE = /^(?:reddit|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)$/;
 /** A community name on any site, or a hybrid feed's `name@host`. */
 const MUTE_NAME = /^[A-Za-z0-9_]{1,50}(?:@[a-z0-9.-]{1,253})?$/i;
 
-export const emptyLists = (): SyncLists => ({ muted: {}, savedMedia: [] });
+export const emptyLists = (): SyncLists => ({ savedMedia: [] });
 
 /** Only valid sites and names, each list as `parseMuted` keeps it; empty sites dropped. */
-export function parseMutedSites(value: unknown): Record<string, string[]> {
-  const muted: Record<string, string[]> = {};
+export function parseMutedSites(value: unknown): MutedSites {
+  const muted: MutedSites = {};
   if (!value || typeof value !== "object" || Array.isArray(value)) return muted;
   for (const [site, names] of Object.entries(value)) {
     if (!SITE.test(site)) continue;
@@ -54,20 +59,25 @@ export function parseMutedSites(value: unknown): Record<string, string[]> {
 
 export const parseLists = (value: unknown): SyncLists => {
   const entry = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-  return { muted: parseMutedSites(entry.muted), savedMedia: parseSavedMedia(entry.savedMedia) };
+  return { savedMedia: parseSavedMedia(entry.savedMedia) };
 };
 
-export const buildFile = (lists: SyncLists, device: string, now: number): SyncFile => ({
+export const buildFile = (
+  lists: SyncLists,
+  device: string,
+  now: number,
+  muted: MutedSites = {},
+): SyncFile => ({
   format: SYNC_FORMAT,
   version: SYNC_VERSION,
   updatedAt: new Date(now).toISOString(),
   device: device.slice(0, 80),
-  muted: lists.muted,
+  ...(Object.keys(muted).length ? { muted } : {}),
   savedMedia: lists.savedMedia,
 });
 
 export type ParsedFile =
-  | { kind: "ok"; lists: SyncLists; device: string; updatedAt: number }
+  | { kind: "ok"; lists: SyncLists; muted: MutedSites; device: string; updatedAt: number }
   /** Written by a newer OpenRelay: never overwritten. */
   | { kind: "newer" }
   | { kind: "invalid" };
@@ -88,6 +98,7 @@ export function parseFile(text: string): ParsedFile {
   return {
     kind: "ok",
     lists: parseLists(file),
+    muted: parseMutedSites(file.muted),
     device: typeof file.device === "string" ? file.device.slice(0, 80) : "",
     updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
   };
@@ -201,22 +212,7 @@ export function mergeLists(
   local: SyncLists,
   remote: SyncLists,
 ): SyncLists {
-  const sites = new Set([
-    ...Object.keys(base?.muted ?? {}),
-    ...Object.keys(local.muted),
-    ...Object.keys(remote.muted),
-  ]);
-  const muted: Record<string, string[]> = {};
-  for (const site of [...sites].sort()) {
-    const list = mergeMuted(
-      base ? (base.muted[site] ?? []) : null,
-      local.muted[site] ?? [],
-      remote.muted[site] ?? [],
-    );
-    if (list.length) muted[site] = list;
-  }
   return {
-    muted,
     savedMedia: mergeSaved(base?.savedMedia ?? null, local.savedMedia, remote.savedMedia),
   };
 }
@@ -231,15 +227,11 @@ export type SyncPlan = {
   remote: SyncLists;
 };
 
-/**
- * One sync. A part that's turned off stays as each side has it. `first`
- * applies only without a base.
- */
+/** One sync. `first` applies only without a base. */
 export function planSync(
   base: SyncLists | null,
   local: SyncLists,
   remote: SyncLists | null,
-  parts: SyncParts,
   first: FirstSync = "combine",
 ): SyncPlan {
   const theirs = remote ?? emptyLists();
@@ -249,26 +241,10 @@ export function planSync(
       : base === null && first === "local"
         ? local
         : mergeLists(base, local, theirs);
-  return {
-    local: {
-      muted: parts.muted ? merged.muted : local.muted,
-      savedMedia: parts.savedMedia ? merged.savedMedia : local.savedMedia,
-    },
-    remote: {
-      muted: parts.muted ? merged.muted : theirs.muted,
-      savedMedia: parts.savedMedia ? merged.savedMedia : theirs.savedMedia,
-    },
-  };
+  return { local: merged, remote: merged };
 }
 
-const mutedKeys = (lists: SyncLists): Set<string> =>
-  new Set(
-    Object.entries(lists.muted).flatMap(([site, names]) => names.map((name) => `${site}\n${muteKey(name)}`)),
-  );
-
 export type ListChanges = {
-  mutedAdded: number;
-  mutedRemoved: number;
   savedAdded: number;
   savedRemoved: number;
 };
@@ -276,28 +252,22 @@ export type ListChanges = {
 /** What a sync changed on this device. */
 export function listChanges(before: SyncLists, after: SyncLists): ListChanges {
   const count = (a: Set<string>, b: Set<string>) => [...a].filter((key) => !b.has(key)).length;
-  const [mutedBefore, mutedAfter] = [mutedKeys(before), mutedKeys(after)];
   const savedBefore = new Set(before.savedMedia.map(savedKey));
   const savedAfter = new Set(after.savedMedia.map(savedKey));
   return {
-    mutedAdded: count(mutedAfter, mutedBefore),
-    mutedRemoved: count(mutedBefore, mutedAfter),
     savedAdded: count(savedAfter, savedBefore),
     savedRemoved: count(savedBefore, savedAfter),
   };
 }
 
 export const changeCount = (changes: ListChanges): number =>
-  changes.mutedAdded + changes.mutedRemoved + changes.savedAdded + changes.savedRemoved;
+  changes.savedAdded + changes.savedRemoved;
 
 const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** "2 muted communities added, 1 GIF or image removed", or "No changes". */
+/** "1 GIF or image added, 2 GIFs and images removed", or "No changes". */
 export function describeChanges(changes: ListChanges): string {
   const parts = [
-    changes.mutedAdded && `${counted(changes.mutedAdded, "muted community", "muted communities")} added`,
-    changes.mutedRemoved &&
-      `${counted(changes.mutedRemoved, "muted community", "muted communities")} removed`,
     changes.savedAdded && `${counted(changes.savedAdded, "GIF or image", "GIFs and images")} added`,
     changes.savedRemoved &&
       `${counted(changes.savedRemoved, "GIF or image", "GIFs and images")} removed`,
@@ -305,17 +275,9 @@ export function describeChanges(changes: ListChanges): string {
   return parts.length ? parts.join(", ") : "No changes";
 }
 
-/** Counts for the first-sync sheet: "12 muted on 2 sites". */
-export function listCounts(lists: SyncLists): { muted: number; sites: number; saved: number } {
-  const sites = Object.values(lists.muted).filter((names) => names.length);
-  return {
-    muted: sites.reduce((total, names) => total + names.length, 0),
-    sites: sites.length,
-    saved: lists.savedMedia.length,
-  };
-}
+/** Counts for the first-sync sheet. */
+export const listCounts = (lists: SyncLists): { saved: number } => ({
+  saved: lists.savedMedia.length,
+});
 
-export const isEmpty = (lists: SyncLists): boolean => {
-  const counts = listCounts(lists);
-  return !counts.muted && !counts.saved;
-};
+export const isEmpty = (lists: SyncLists): boolean => !lists.savedMedia.length;

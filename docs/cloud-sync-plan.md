@@ -1,5 +1,7 @@
 # Cloud sync plan: Google Drive, OneDrive, Dropbox and GitHub
 
+Muted communities were taken out of cloud sync after 0.5.3: they sync with the Reddit account instead (`lib/muted.ts`). The file still carries the `muted` older versions write, untouched.
+
 Status: built (December 2026), with unit tests against fake services. Not yet tried against the real services: that needs the registrations below.
 
 ## As built (differs from the proposal below)

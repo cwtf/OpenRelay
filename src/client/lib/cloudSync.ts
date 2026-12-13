@@ -1,5 +1,5 @@
 /**
- * Cloud sync of muted communities and saved GIFs and images, through the
+ * Cloud sync of saved GIFs and images, through the
  * storage service the viewer connected (see docs/cloud-sync-plan.md). Only
  * names and settings are kept in reader storage, under `cloud-sync`; the
  * host keeps the tokens.
@@ -21,11 +21,8 @@ import {
   type DeviceCode,
 } from "./cloudAuth";
 import { age } from "./format";
-import { replaceMuted } from "./muted";
-import { parseMuted } from "./muteState";
 import { replaceSaved, savedMedia } from "./savedMediaStore";
-import { siteKey } from "./site";
-import { readJson, removeKey, siteKeys, writeJson } from "./storage";
+import { readJson, writeJson } from "./storage";
 import {
   SyncError,
   backendFor,
@@ -45,13 +42,11 @@ import {
   planSync,
   type FirstSync,
   type SyncLists,
-  type SyncParts,
 } from "./syncState";
 
 export type { CloudProvider, DeviceCode, FirstSync };
 
 const KEY = "cloud-sync";
-const MUTED_KEY = "muted-communities";
 
 const CLIENTS: CloudClients = __OPENRELAY_CLOUD__;
 
@@ -75,7 +70,6 @@ export type SyncState = {
   repo: string | null;
   /** A synced folder: its name, as the host shows it. */
   folder: string | null;
-  parts: SyncParts;
   onOpen: boolean;
   /** What the service held after this device's last sync; null before the first. */
   base: SyncLists | null;
@@ -88,7 +82,6 @@ const DEFAULTS: SyncState = {
   provider: null,
   repo: null,
   folder: null,
-  parts: { muted: true, savedMedia: true },
   onOpen: false,
   base: null,
   lastSyncedAt: 0,
@@ -100,12 +93,10 @@ const PROVIDERS: readonly string[] = ["folder", "google", "microsoft", "dropbox"
 
 const parseState = (value: unknown): SyncState => {
   const entry = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-  const parts = (entry.parts ?? {}) as Record<string, unknown>;
   return {
     provider: PROVIDERS.includes(entry.provider as string) ? (entry.provider as SyncService) : null,
     repo: typeof entry.repo === "string" ? entry.repo : null,
     folder: typeof entry.folder === "string" ? entry.folder : null,
-    parts: { muted: parts.muted !== false, savedMedia: parts.savedMedia !== false },
     onOpen: entry.onOpen === true,
     base: entry.base && typeof entry.base === "object" ? parseLists(entry.base) : null,
     lastSyncedAt: typeof entry.lastSyncedAt === "number" ? entry.lastSyncedAt : 0,
@@ -161,7 +152,6 @@ export const cloudServices = (): SyncService[] => {
 export const lastSynced = (at: number): string =>
   at ? (age(at) === "now" ? "Synced just now" : `Synced ${age(at)} ago`) : "Not synced yet";
 
-export const setParts = (parts: SyncParts): void => update({ parts });
 export const setSyncOnOpen = (onOpen: boolean): void => update({ onOpen });
 
 /** How this device is named in the file and in GitHub's commits. */
@@ -343,31 +333,13 @@ export async function disconnect(): Promise<void> {
   update({ provider: null, repo: null, folder: null, base: null, lastSyncedAt: 0, lastResult: "", lastError: "" });
 }
 
-/** This device's lists: every site's muted communities and the saved media. */
-export function localLists(): SyncLists {
-  const muted: Record<string, string[]> = {};
-  for (const key of siteKeys(MUTED_KEY)) {
-    const site = key === MUTED_KEY ? "reddit" : key.slice(MUTED_KEY.length + 1);
-    const names = parseMuted(readJson<unknown>(key, []));
-    if (names.length) muted[site] = names;
-  }
-  return { muted, savedMedia: savedMedia() };
-}
+/** This device's lists. */
+export const localLists = (): SyncLists => ({ savedMedia: savedMedia() });
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Puts the merged lists on this device, through the stores the screens watch. */
 function applyLocal(before: SyncLists, after: SyncLists): void {
-  const current = siteKey(MUTED_KEY);
-  const sites = new Set([...Object.keys(before.muted), ...Object.keys(after.muted)]);
-  for (const site of sites) {
-    const names = after.muted[site] ?? [];
-    if (same(names, before.muted[site] ?? [])) continue;
-    const key = site === "reddit" ? MUTED_KEY : `${MUTED_KEY}@${site}`;
-    if (key === current) replaceMuted(names);
-    else if (names.length) writeJson(key, names);
-    else removeKey(key);
-  }
   if (!same(after.savedMedia, before.savedMedia)) replaceSaved(after.savedMedia);
 }
 
@@ -426,8 +398,8 @@ export async function syncNow(first?: FirstSync): Promise<SyncOutcome> {
       const remote = parsed?.kind === "ok" ? parsed.lists : null;
       const local = localLists();
       if (!current.base && remote && !isEmpty(remote) && !isEmpty(local) && !first) {
-        const combined = planSync(null, local, remote, current.parts, "combine").local;
-        const remoteOnly = planSync(null, local, remote, current.parts, "remote").local;
+        const combined = planSync(null, local, remote, "combine").local;
+        const remoteOnly = planSync(null, local, remote, "remote").local;
         const lost = listChanges(local, remoteOnly);
         return {
           kind: "choose",
@@ -436,13 +408,17 @@ export async function syncNow(first?: FirstSync): Promise<SyncOutcome> {
           remote: listCounts(remote),
           local: listCounts(local),
           combined: listCounts(combined),
-          onlyHere: { muted: lost.mutedRemoved, sites: 0, saved: lost.savedRemoved },
+          onlyHere: { saved: lost.savedRemoved },
         };
       }
-      const plan = planSync(current.base, local, remote, current.parts, first);
+      const plan = planSync(current.base, local, remote, first);
       if (!remote || !same(plan.remote, remote)) {
         const written = await service.write(
-          JSON.stringify(buildFile(plan.remote, deviceName(), Date.now()), null, 1),
+          JSON.stringify(
+            buildFile(plan.remote, deviceName(), Date.now(), parsed?.kind === "ok" ? parsed.muted : {}),
+            null,
+            1,
+          ),
           file?.version ?? null,
         );
         if (written === "conflict") continue;

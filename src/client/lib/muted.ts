@@ -1,30 +1,48 @@
 import { useSyncExternalStore } from "react";
 import { site } from "./api";
-import { currentAccount } from "./account";
-import { muteKey, parseMuted, withMuted, withoutMuted } from "./muteState";
-import { planSiteMutes, type SiteMutePlan } from "./syncState";
-import { readJson, writeJson } from "./storage";
+import { currentAccount, watchAccount } from "./account";
+import {
+  muteKey,
+  mutedListKey,
+  mutedListOwner,
+  parseMuted,
+  waitingChanges,
+  withMuted,
+  withoutMuted,
+} from "./muteState";
+import { planSiteMutes } from "./syncState";
+import { readJson, storedKeys, writeJson } from "./storage";
 import { siteKey } from "./site";
-import { toast } from "./platform";
 
-// Muted communities: their posts are left out of every other feed. Kept on
-// this device, per site. On a site with its own muted list (Reddit), the
-// Muted screen can also show that list instead, or keep the two in sync.
+// Muted communities: their posts are left out of every other feed. Each
+// account has its own list, and so does signed out. Signed in on a site with
+// its own muted list (Reddit), the list is kept in step with it: when the site
+// can't be reached, changes wait here and are sent on the next sync.
 
-const KEY = siteKey("muted-communities");
+const SITE = siteKey("");
+/** Whose list is in use: the signed-in account, or "" signed out. */
+const owner = (): string => muteKey(currentAccount()?.name ?? "");
 
+let version = 0;
 const listeners = new Set<() => void>();
-let list: string[] | null = null;
 const emit = () => {
+  version++;
   for (const listener of listeners) listener();
 };
 
-export const mutedCommunities = (): string[] =>
-  (list ??= parseMuted(readJson<unknown>(KEY, [])));
+let cache: { account: string; list: string[] } | null = null;
+
+export const mutedCommunities = (): string[] => {
+  const account = owner();
+  if (cache?.account !== account)
+    cache = { account, list: parseMuted(readJson<unknown>(mutedListKey(account, SITE), [])) };
+  return cache.list;
+};
 
 const save = (next: string[]) => {
-  list = next;
-  writeJson(KEY, next);
+  const account = owner();
+  cache = { account, list: next };
+  writeJson(mutedListKey(account, SITE), next);
   emit();
 };
 
@@ -33,17 +51,19 @@ export const isMuted = (name: string): boolean =>
 
 export const muteCommunity = (name: string): void => {
   save(withMuted(mutedCommunities(), name));
-  pushToSite(name, true);
+  void sendWaiting();
 };
 
 export const unmuteCommunity = (name: string): void => {
   save(withoutMuted(mutedCommunities(), name));
-  pushToSite(name, false);
+  void sendWaiting();
 };
 
 /** The whole list, as Edit as text saves it. */
-export const replaceMuted = (names: readonly string[]): void =>
+export const replaceMuted = (names: readonly string[]): void => {
   save(parseMuted(names));
+  void sendWaiting();
+};
 
 // A hybrid feed's Lemmy community, as its posts name it in the Reddit tab.
 const HYBRID_COMMUNITY = /^[a-z0-9_]{1,50}@[a-z0-9.-]{1,253}$/i;
@@ -55,126 +75,213 @@ export const validMuteName = (name: string): boolean =>
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
+  const stop = watchAccount(() => {
+    version++;
+    listener();
+  });
   return () => {
     listeners.delete(listener);
+    stop();
   };
 };
 
-/** The muted names, re-rendering when the list changes. */
+/** The muted names, re-rendering when the list or the account changes. */
 export const useMutedCommunities = (): string[] =>
   useSyncExternalStore(subscribe, mutedCommunities);
 
+// -- Other accounts' lists, imported only when asked
+
+/** `account` is "" for the signed-out list. */
+export type MuteList = { account: string; names: string[] };
+
+/** This site's other non-empty lists, signed out first. */
+export const otherMuteLists = (): MuteList[] => {
+  const me = owner();
+  return storedKeys()
+    .flatMap((key) => {
+      const account = mutedListOwner(key, SITE);
+      if (account === null || account === me) return [];
+      const names = parseMuted(readJson<unknown>(key, []));
+      return names.length ? [{ account, names }] : [];
+    })
+    .sort((a, b) => a.account.localeCompare(b.account));
+};
+
+/** Adds another list's names to this one; returns how many were new. */
+export const importMuted = (names: readonly string[]): number => {
+  const before = mutedCommunities();
+  const next = parseMuted([...before, ...names]);
+  save(next);
+  void sendWaiting();
+  return next.length - before.length;
+};
+
 // -- The site's own list
 
-/**
- * `local`: this device's list only. `site`: the site's list (the device's own
- * is put aside and comes back on leaving). `sync`: both, kept in step.
- */
-export type MuteMode = "local" | "site" | "sync";
-
-type SiteState = {
-  mode: MuteMode;
-  /** The account `base` belongs to. */
-  account: string;
-  /** What the site held after the last sync, for the three-way merge. */
-  base?: string[];
-  /** This device's list, put aside while the site's is shown. */
-  backup?: string[];
+type Synced = {
+  /** The site's list as last known, for the three-way merge and what waits. */
+  base: string[];
+  /** The site listed only part of its list. */
+  partial: boolean;
+  /** When the site's list was last read. */
+  at: number;
 };
 
-const STATE_KEY = siteKey("muted-site");
-let state: SiteState | null = null;
+const syncedKey = (account: string) => siteKey(`muted-synced:${account}`);
 
-const readState = (): SiteState => {
-  const stored = readJson<any>(STATE_KEY, null);
-  return {
-    mode: stored?.mode === "site" || stored?.mode === "sync" ? stored.mode : "local",
-    account: typeof stored?.account === "string" ? stored.account : "",
-    ...(Array.isArray(stored?.base) ? { base: parseMuted(stored.base) } : {}),
-    ...(Array.isArray(stored?.backup) ? { backup: parseMuted(stored.backup) } : {}),
-  };
+const readSynced = (account: string): Synced | null => {
+  const stored = readJson<any>(syncedKey(account), null);
+  return Array.isArray(stored?.base)
+    ? {
+        base: parseMuted(stored.base),
+        partial: stored.partial === true,
+        at: typeof stored.at === "number" ? stored.at : 0,
+      }
+    : null;
 };
-const getState = (): SiteState => (state ??= readState());
-const writeState = (next: SiteState) => {
-  state = next;
-  writeJson(STATE_KEY, next);
+
+const writeSynced = (account: string, next: Synced) => {
+  writeJson(syncedKey(account), next);
   emit();
 };
 
-const accountName = (): string => currentAccount()?.name ?? "";
+/** Whether this list is kept in step with the site's own: signed in, on a site that has one. */
+export const syncsWithSite = (): boolean => Boolean(site.siteMutes) && Boolean(owner());
 
-/** Whether this site has its own list to show or sync with. */
-export const canUseSiteMutes = (): boolean => Boolean(site.siteMutes) && Boolean(accountName());
+/** The Mute menu item's hint. */
+export const muteHint = (name: string): string =>
+  syncsWithSite() && !name.includes("@")
+    ? `Leave its posts out of other feeds, and mute it on ${site.name}`
+    : "Leave its posts out of other feeds, only on this device";
 
-export const muteMode = (): MuteMode => (canUseSiteMutes() ? getState().mode : "local");
+export type MuteSync = {
+  busy: boolean;
+  /** Why the last sync stopped, if it did. */
+  error: string;
+  /** Changes not yet on the site. */
+  waiting: { mute: string[]; unmute: string[] };
+  partial: boolean;
+  at: number;
+};
 
-export const useMuteMode = (): MuteMode => useSyncExternalStore(subscribe, muteMode);
+let busy = false;
+let error = "";
 
-export function setMuteMode(next: MuteMode): void {
-  const before = getState();
-  if (before.mode === next) return;
-  const { backup, base, ...rest } = before;
-  if (before.mode === "site" && backup) save(backup);
-  writeState({
-    ...rest,
-    mode: next,
-    // A first sync combines the lists, so it never removes anything.
-    ...(next === "sync" ? {} : base ? { base } : {}),
-    ...(next === "site" ? { backup: mutedCommunities() } : {}),
-  });
-}
+export const muteSync = (): MuteSync => {
+  const synced = readSynced(owner());
+  return {
+    busy,
+    error,
+    // Before the first read, all of it waits (the first sync combines the lists).
+    waiting: waitingChanges(synced?.base ?? [], mutedCommunities()),
+    partial: synced?.partial ?? false,
+    at: synced?.at ?? 0,
+  };
+};
 
-/** The site's list. Showing it (`site`), it becomes the list feeds leave out. */
-export async function loadSiteMutes(): Promise<{ names: string[]; partial: boolean }> {
-  const remote = await site.siteMutes!.list();
-  if (muteMode() === "site") save(parseMuted(remote.names));
-  return remote;
-}
+export const useMuteSync = (): MuteSync => {
+  useSyncExternalStore(subscribe, () => version);
+  return muteSync();
+};
 
-/** What syncing with the site's list `remote` would change. */
-export function planMuteSync(remote: { names: string[]; partial: boolean }): SiteMutePlan {
-  const current = getState();
-  const base = current.account === accountName() ? (current.base ?? null) : null;
-  return planSiteMutes(base, mutedCommunities(), remote.names, remote.partial);
-}
+/** Time between requests to the site, as saving a feed for offline paces itself. */
+const PAUSE_MS = 1100;
+let nextRequest = 0;
+/** Waits for the next free slot, then books `requests` slots. */
+const paced = async (requests: number) => {
+  const wait = nextRequest - Date.now();
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  nextRequest = Date.now() + requests * PAUSE_MS;
+};
 
-/** Carries out a plan; returns the names the site refused. */
-export async function applyMuteSync(
-  plan: SiteMutePlan,
-  remote: readonly string[],
-): Promise<string[]> {
-  const failed: string[] = [];
-  let there = [...remote];
-  for (const [names, muted] of [
-    [plan.muteThere, true],
-    [plan.unmuteThere, false],
-  ] as const)
-    for (const name of names)
+const messageOf = (failure: unknown) => (failure instanceof Error ? failure.message : String(failure));
+
+/** One pass: read the site's list if asked (or never read), then send what waits, one at a time. */
+async function pass(read: boolean): Promise<void> {
+  const account = owner();
+  if (!syncsWithSite()) return;
+  const mutes = site.siteMutes!;
+  error = "";
+  try {
+    let synced = readSynced(account);
+    if (read || !synced) {
+      await paced(1);
+      const remote = await mutes.list();
+      if (owner() !== account) return;
+      // The first time (no base), the account's list is Reddit's, plus anything muted here meanwhile.
+      const plan = planSiteMutes(synced?.base ?? null, mutedCommunities(), remote.names, remote.partial);
+      save(plan.merged);
+      synced = { base: parseMuted(remote.names), partial: remote.partial, at: Date.now() };
+      writeSynced(account, synced);
+    }
+    const tried = new Set<string>();
+    let failures = 0;
+    for (;;) {
+      if (owner() !== account) return;
+      const { mute, unmute } = waitingChanges(synced.base, mutedCommunities());
+      const next = [
+        ...mute.map((name) => [name, true] as const),
+        ...unmute.map((name) => [name, false] as const),
+      ].find(([name]) => !tried.has(muteKey(name)));
+      if (!next) break;
+      const [name, muted] = next;
+      tried.add(muteKey(name));
+      // Reddit's mute is two requests: the community's ID, then the change.
+      await paced(2);
       try {
-        await site.siteMutes!.mute(name, muted);
-        there = muted ? withMuted(there, name) : withoutMuted(there, name);
-      } catch {
-        failed.push(name);
+        await mutes.mute(name, muted);
+        failures = 0;
+        synced = { ...synced, base: muted ? withMuted(synced.base, name) : withoutMuted(synced.base, name) };
+        writeSynced(account, synced);
+      } catch (failure) {
+        error = messageOf(failure);
+        emit();
+        // Twice in a row is the site, not the name: the rest waits for the next sync.
+        if (++failures === 2) break;
       }
-  save(plan.merged);
-  writeState({ ...getState(), account: accountName(), base: parseMuted(there) });
-  return failed;
+    }
+  } catch (failure) {
+    error = messageOf(failure);
+  }
+  emit();
 }
 
-/** A mute or unmute made here, sent on to the site when its list is in use. */
-function pushToSite(name: string, muted: boolean): void {
-  // Hybrid Lemmy names are never the site's.
-  if (muteMode() === "local" || name.includes("@")) return;
-  site.siteMutes!.mute(name, muted).then(
-    () => {
-      const current = getState();
-      if (current.base && current.account === accountName())
-        writeState({
-          ...current,
-          base: muted ? withMuted(current.base, name) : withoutMuted(current.base, name),
-        });
-    },
-    (error: unknown) =>
-      toast(`Not changed on ${site.name}: ${error instanceof Error ? error.message : error}`),
-  );
+let running: Promise<void> | null = null;
+let wantRead = false;
+let wantSend = false;
+
+function run(read: boolean): Promise<void> {
+  if (!syncsWithSite()) return Promise.resolve();
+  if (read) wantRead = true;
+  else wantSend = true;
+  return (running ??= (async () => {
+    busy = true;
+    emit();
+    try {
+      while (wantRead || wantSend) {
+        const full = wantRead;
+        wantRead = wantSend = false;
+        await pass(full);
+      }
+    } finally {
+      busy = false;
+      running = null;
+      emit();
+    }
+  })());
+}
+
+/** Reads the site's list, merges it with this one, then sends what waits. */
+export const syncMutes = (): Promise<void> => run(true);
+
+/** Sends what waits, after a change here. */
+const sendWaiting = (): Promise<void> => run(false);
+
+let openedFor: string | null = null;
+
+/** Once per account each time the reader opens. */
+export function syncMutesOnOpen(): void {
+  if (!syncsWithSite() || openedFor === owner()) return;
+  openedFor = owner();
+  void syncMutes();
 }

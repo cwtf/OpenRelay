@@ -21,11 +21,7 @@ const image = (n: number, savedAt = n): SavedMedia => ({
   savedAt,
 });
 const urls = (list: SavedMedia[]) => list.map((item) => item.url);
-const lists = (muted: Record<string, string[]>, savedMedia: SavedMedia[] = []): SyncLists => ({
-  muted,
-  savedMedia,
-});
-const ALL = { muted: true, savedMedia: true };
+const lists = (savedMedia: SavedMedia[] = []): SyncLists => ({ savedMedia });
 
 test("a first sync combines both sides", () => {
   assert.deepEqual(mergeMuted(null, ["funny", "pics"], ["Pics", "news"]), ["funny", "news", "pics"]);
@@ -76,44 +72,38 @@ test("saved media is cut to the newest limit", () => {
   assert.equal(merged[0]?.url, image(2000).url);
 });
 
-test("a part turned off is left as each side has it", () => {
-  const plan = planSync(
-    null,
-    lists({ reddit: ["a"] }, [image(1)]),
-    lists({ reddit: ["b"] }, [image(2)]),
-    { muted: false, savedMedia: true },
-  );
-  assert.deepEqual(plan.local.muted, { reddit: ["a"] });
-  assert.deepEqual(plan.remote.muted, { reddit: ["b"] });
-  assert.equal(plan.local.savedMedia.length, 2);
-});
-
 test("a first sync can take either side's lists instead", () => {
-  const local = lists({ reddit: ["a"] });
-  const remote = lists({ "lemmy.world": ["b"] });
-  assert.deepEqual(planSync(null, local, remote, ALL, "remote").local.muted, { "lemmy.world": ["b"] });
-  assert.deepEqual(planSync(null, local, remote, ALL, "local").remote.muted, { reddit: ["a"] });
+  const local = lists([image(1)]);
+  const remote = lists([image(2)]);
+  assert.deepEqual(urls(planSync(null, local, remote, "remote").local.savedMedia), [image(2).url]);
+  assert.deepEqual(urls(planSync(null, local, remote, "local").remote.savedMedia), [image(1).url]);
   // With a base, the choice doesn't apply.
-  assert.deepEqual(planSync(lists({}), local, remote, ALL, "remote").local.muted, {
-    "lemmy.world": ["b"],
-    reddit: ["a"],
-  });
+  assert.equal(planSync(lists(), local, remote, "remote").local.savedMedia.length, 2);
 });
 
 test("the file round-trips and drops what a device couldn't save", () => {
-  const file = buildFile(lists({ reddit: ["funny"], "lemmy.world": ["memes"] }, [image(1)]), "Chrome", 0);
+  const file = buildFile(lists([image(1)]), "Chrome", 0);
+  assert.equal("muted" in file, false);
+  const parsed = parseFile(
+    JSON.stringify({ ...file, savedMedia: [...file.savedMedia, { url: "javascript:alert(1)" }] }),
+  );
+  assert.equal(parsed.kind, "ok");
+  if (parsed.kind !== "ok") return;
+  assert.deepEqual(urls(parsed.lists.savedMedia), [image(1).url]);
+  assert.equal(parsed.device, "Chrome");
+});
+
+test("muted communities older versions synced are kept in the file, checked", () => {
   const parsed = parseFile(
     JSON.stringify({
-      ...file,
-      muted: { ...file.muted, "bad host!": ["x"], reddit: ["funny", "<script>", 4] },
-      savedMedia: [...file.savedMedia, { url: "javascript:alert(1)" }],
+      ...buildFile(lists(), "Chrome", 0),
+      muted: { reddit: ["funny", "<script>", 4], "bad host!": ["x"], "lemmy.world": ["memes"] },
     }),
   );
   assert.equal(parsed.kind, "ok");
   if (parsed.kind !== "ok") return;
-  assert.deepEqual(parsed.lists.muted, { reddit: ["funny"], "lemmy.world": ["memes"] });
-  assert.deepEqual(urls(parsed.lists.savedMedia), [image(1).url]);
-  assert.equal(parsed.device, "Chrome");
+  assert.deepEqual(parsed.muted, { reddit: ["funny"], "lemmy.world": ["memes"] });
+  assert.deepEqual(buildFile(parsed.lists, "Chrome", 0, parsed.muted).muted, parsed.muted);
 });
 
 test("a file from a newer version is refused, and junk is invalid", () => {
@@ -123,15 +113,12 @@ test("a file from a newer version is refused, and junk is invalid", () => {
 });
 
 test("changes are counted and described", () => {
-  const before = lists({ reddit: ["a", "b"] }, [image(1)]);
-  const after = lists({ reddit: ["a"], "lemmy.world": ["c", "d"] }, [image(1), image(2)]);
+  const before = lists([image(1), image(3)]);
+  const after = lists([image(1), image(2)]);
   const changes = listChanges(before, after);
-  assert.deepEqual(changes, { mutedAdded: 2, mutedRemoved: 1, savedAdded: 1, savedRemoved: 0 });
-  assert.equal(
-    describeChanges(changes),
-    "2 muted communities added, 1 muted community removed, 1 GIF or image added",
-  );
-  assert.deepEqual(listCounts(after), { muted: 3, sites: 2, saved: 2 });
+  assert.deepEqual(changes, { savedAdded: 1, savedRemoved: 1 });
+  assert.equal(describeChanges(changes), "1 GIF or image added, 1 GIF or image removed");
+  assert.deepEqual(listCounts(after), { saved: 2 });
 });
 
 test("syncing with the site's muted list copies changes both ways", () => {

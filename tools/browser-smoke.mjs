@@ -894,7 +894,7 @@ try {
     [
       "View Sidebar", "View Wiki", "View Rules", "View Mods", "Message Mods",
       "Create Post: Text", "Create Post: Image/Link", "Share",
-      "MuteLeave its posts out of other feeds, only on this device",
+      "MuteLeave its posts out of other feeds, and mute it on Reddit",
     ],
   );
   await app.locator("body").press("Escape");

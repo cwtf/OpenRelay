@@ -47,6 +47,9 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
+/** Calls `listener` when the signed-in account changes. */
+export const watchAccount = subscribe;
+
 export const useAccount = (): Account | null =>
   useSyncExternalStore(subscribe, current);
 

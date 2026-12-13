@@ -139,8 +139,8 @@ export const writeJson = (key: string, value: unknown): void => {
 };
 
 /** Every stored key that is `key` or `key@<site>` (see `siteKey`). */
-export const siteKeys = (key: string): string[] =>
-  [...memory.keys()].filter((name) => name === key || name.startsWith(`${key}@`));
+/** Every stored key. */
+export const storedKeys = (): string[] => [...memory.keys()];
 
 export const removeKey = (key: string): void => {
   memory.delete(key);

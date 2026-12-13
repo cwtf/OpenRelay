@@ -4,11 +4,14 @@ import {
   cleanMuteName,
   hidesPost,
   mutedChanges,
+  mutedListKey,
+  mutedListOwner,
   mutedText,
   parseMutedText,
   mutedSet,
   parseMuted,
   withMuted,
+  waitingChanges,
   withoutMuted,
 } from "./muteState.ts";
 
@@ -69,4 +72,24 @@ test("mutedText and parseMutedText round-trip the list", () => {
 test("mutedChanges counts names added and removed, whatever their case", () => {
   assert.deepEqual(mutedChanges(["pics", "news"], ["PICS", "memes"]), { added: 1, removed: 1 });
   assert.deepEqual(mutedChanges([], []), { added: 0, removed: 0 });
+});
+
+test("each account's list has its own key, and keys name their account", () => {
+  assert.equal(mutedListKey("", ""), "muted-communities");
+  assert.equal(mutedListKey("Alice", ""), "muted-communities:alice");
+  assert.equal(mutedListKey("bob", "@lemmy.world"), "muted-communities:bob@lemmy.world");
+  assert.equal(mutedListOwner("muted-communities", ""), "");
+  assert.equal(mutedListOwner("muted-communities:alice", ""), "alice");
+  assert.equal(mutedListOwner("muted-communities:bob@lemmy.world", "@lemmy.world"), "bob");
+  // Another site's lists, and other keys, aren't this site's.
+  assert.equal(mutedListOwner("muted-communities:bob@lemmy.world", ""), null);
+  assert.equal(mutedListOwner("muted-communities@lemmy.world", ""), null);
+  assert.equal(mutedListOwner("muted-site", ""), null);
+});
+
+test("what waits for the site leaves out hybrid names", () => {
+  assert.deepEqual(waitingChanges(["funny", "News"], ["news", "pics", "memes@lemmy.world"]), {
+    mute: ["pics"],
+    unmute: ["funny"],
+  });
 });
