@@ -1,6 +1,6 @@
 import { isThingId, type Vote, type VoteResult } from "./votes.ts";
 import type { CommentNode } from "../../shared/api.ts";
-import { normalizeComments, safeUrl } from "./reddit.ts";
+import { FLAIR_ID, normalizeComments, safeUrl } from "./reddit.ts";
 import { hasMediaRef, toRichtext } from "./richtext.ts";
 import { GALLERY_MAX, GALLERY_MIN, type ImageFile } from "../upload.ts";
 
@@ -177,6 +177,15 @@ const text = (value: unknown, max: number, required = true): string =>
     ? value
     : fail();
 const flag = (value: unknown): string => (value === true ? "true" : "false");
+/** A post flair by ID, with its text when the poster edited it. */
+const postFlair = (a: Args): Params => {
+  if (a.flair_id === undefined) return {};
+  const id = typeof a.flair_id === "string" && FLAIR_ID.test(a.flair_id) ? a.flair_id : fail();
+  return {
+    flair_id: id,
+    ...(a.flair_text === undefined ? {} : { flair_text: text(a.flair_text, 64) }),
+  };
+};
 
 /** An image uploaded through `apiUpload`: on Reddit's S3 bucket, over https. */
 const uploadedUrl = (value: unknown): string => {
@@ -278,6 +287,7 @@ const ACTIONS: Record<string, Action> = {
         nsfw: flag(a.nsfw),
         spoiler: flag(a.spoiler),
         resubmit: flag(a.resubmit),
+        ...postFlair(a),
       };
     },
   },
@@ -302,6 +312,7 @@ const ACTIONS: Record<string, Action> = {
         spoiler: a.spoiler === true,
         show_error_list: true,
         validate_on_submit: true,
+        ...postFlair(a),
       };
     },
   },

@@ -37,6 +37,7 @@ import type {
   RepliesResponse,
   SearchSort,
   SubredditRule,
+  PostFlair,
   Timeframe,
   UserAbout,
 } from "../shared/api.ts";
@@ -186,6 +187,8 @@ export type ReaderProvider = {
   fetchModerated(): Promise<string[]>;
   fetchFriends(): Promise<Friend[]>;
   fetchRules(sub: string): Promise<SubredditRule[]>;
+  /** The post flairs a community offers for a new post. */
+  fetchLinkFlairs(sub: string): Promise<PostFlair[]>;
   fetchModerators(sub: string): Promise<Moderator[]>;
   fetchWiki(sub: string): Promise<string>;
   /**

@@ -155,6 +155,19 @@ test("runs allow-listed actions with only their own parameters", async () => {
   });
 });
 
+test("submit sends a valid post flair and refuses a bad one", async () => {
+  resetWrites();
+  const { calls, fetchFn } = signedIn();
+  const flair = "0a1b2c3d-4e5f-6789-abcd-ef0123456789";
+  const post = { sr: "test", kind: "link", title: "Hi", url: "https://example.com/" };
+  await apiAction(fetchFn, origin, "submit", { ...post, flair_id: flair, flair_text: "Mine" });
+  const body = sent(calls[1]!);
+  assert.equal(body.flair_id, flair);
+  assert.equal(body.flair_text, "Mine");
+  await assert.rejects(apiAction(fetchFn, origin, "submit", { ...post, flair_id: "x&sr=other" }));
+  assert.equal(calls.length, 2);
+});
+
 const S3 = "https://reddit-uploaded-media.s3-accelerate.amazonaws.com/media123";
 
 /** Signed in as `me`; `/api/submit` answers `submitted`, the account's posts are `posts`. */

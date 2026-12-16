@@ -9,6 +9,7 @@ import type {
   ModInfo,
   Moderator,
   SubredditRule,
+  PostFlair,
   UserAbout,
   PostDetail,
   PostMedia,
@@ -418,6 +419,23 @@ export function normalizeModerators(raw: Raw): Moderator[] {
         }))
     : [];
 }
+/** `/r/<sub>/api/link_flair_v2.json`: the post flairs the viewer may pick. */
+export function normalizeLinkFlairs(raw: unknown): PostFlair[] {
+  return eachItem(raw, (f) => {
+    const id = String(f.id ?? "");
+    if (!FLAIR_ID.test(id)) return [];
+    return [
+      {
+        id,
+        text: String(f.text ?? ""),
+        background: String(f.background_color ?? ""),
+        tone: f.text_color === "light" ? "light" : "dark",
+        editable: f.text_editable === true,
+      },
+    ];
+  });
+}
+export const FLAIR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function normalizeRules(raw: Raw): SubredditRule[] {
   return eachItem(raw?.rules, (r) => [
     {
@@ -562,6 +580,7 @@ const READ_ROUTES = [
   /^\/message\/(?:inbox|unread|messages|comments|selfreply|sent|mentions|moderator|moderator\/unread)\.json$/i,
   /^\/r\/[\w+]+\/about\/(?:modqueue|reports|spam|edited|unmoderated|rules|moderators)\.json$/i,
   /^\/r\/\w+\/wiki\/index\.json$/i,
+  /^\/r\/\w+\/api\/link_flair_v2\.json$/i,
   // Community search while typing (Relay's autocomplete), with a fallback.
   /^\/api\/subreddit_autocomplete_v2\.json$/i,
   /^\/subreddits\/search\.json$/i,

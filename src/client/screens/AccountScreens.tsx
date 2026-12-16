@@ -8,6 +8,7 @@ import { GALLERY_MAX, GALLERY_MIN, IMAGE_TYPES } from "../../providers/upload";
 import type {
   Friend,
   PostTypes,
+  PostFlair,
   InboxItem,
   ListingItem,
   ModInfo,
@@ -35,6 +36,7 @@ import {
   ReaderMarkdown,
 } from "../components/ListingCards";
 import { PostCard } from "../components/PostCard";
+import { FlairChip } from "../components/PostParts";
 import { PostImageGrid, usePostImages } from "../components/PostImages";
 import { ReplySheet } from "../components/ReplySheet";
 import {
@@ -57,6 +59,7 @@ import {
   fetchModListing,
   fetchModerated,
   fetchRules,
+  fetchLinkFlairs,
   fetchUserAbout,
   fetchUserListing,
   runAction,
@@ -1125,6 +1128,30 @@ const usePostTypes = (community: string): PostTypes | undefined => {
   return types;
 };
 
+/**
+ * The post flairs `community` offers, asked for once the name has stopped
+ * changing; empty while loading, when it has none or won't say.
+ */
+const useLinkFlairs = (community: string): PostFlair[] => {
+  const [flairs, setFlairs] = useState<PostFlair[]>([]);
+  useEffect(() => {
+    setFlairs([]);
+    if (!site.validCommunityName(community)) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      fetchLinkFlairs(community).then(
+        (value) => live && setFlairs(value),
+        () => undefined,
+      );
+    }, 400);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [community]);
+  return flairs;
+};
+
 const POST_KINDS = [
   { value: "self", label: "Text", icon: "text", subtitle: "Text post" },
   { value: "link", label: "Link", icon: "link", subtitle: "Link post" },
@@ -1160,6 +1187,10 @@ export const SubmitScreen = ({
   latestBody.current = body;
   const community = sr.trim().replace(/^\/?[rc]\/|^!/i, "");
   const types = usePostTypes(community);
+  const flairs = useLinkFlairs(community);
+  const [flairId, setFlairId] = useState("");
+  const [flairText, setFlairText] = useState("");
+  const flair = flairs.find((option) => option.id === flairId);
   const canImages = site.features.images.posts;
   const offered = POST_KINDS.filter(
     (option) =>
@@ -1229,7 +1260,17 @@ export const SubmitScreen = ({
   const send = () => {
     if (!ready || sending) return;
     setSending(true);
-    const common = { sr: community, title: title.trim(), ...options };
+    const common = {
+      sr: community,
+      title: title.trim(),
+      ...options,
+      ...(flair
+        ? {
+            flair_id: flair.id,
+            ...(flair.editable && flairText.trim() ? { flair_text: flairText.trim() } : {}),
+          }
+        : {}),
+    };
     void attempt(async () => {
       const result =
         kind === "image" && gallery
@@ -1292,6 +1333,45 @@ export const SubmitScreen = ({
             </button>
           </div>
           <Field icon="text" label="Title" value={title} onChange={setTitle} max={300} />
+          {flairs.length ? (
+            <div className="field-row">
+              <button
+                type="button"
+                className="btn is-tonal"
+                onClick={() =>
+                  nav.openSheet((onClosed) => (
+                    <ChoiceSheet
+                      title="Flair"
+                      choices={[
+                        { value: "", label: "No flair", icon: "close" },
+                        ...flairs.map((option) => ({
+                          value: option.id,
+                          label: option.text || "(custom)",
+                          icon: "category" as const,
+                        })),
+                      ]}
+                      selected={flair?.id ?? ""}
+                      onPick={(id) => {
+                        setFlairId(id);
+                        setFlairText(flairs.find((option) => option.id === id)?.text ?? "");
+                      }}
+                      onClosed={onClosed}
+                    />
+                  ))
+                }
+              >
+                <Icon name="category" />
+                Flair
+              </button>
+              {flair ? (
+                flair.editable ? (
+                  <Field label="Flair text" value={flairText} onChange={setFlairText} max={64} />
+                ) : (
+                  <FlairChip flair={flair} />
+                )
+              ) : null}
+            </div>
+          ) : null}
           {kind === "self" ? (
             <>
               <Field

@@ -88,6 +88,8 @@ export const fetchAbout: ReaderProvider["fetchAbout"] = (sub) =>
     : (isLemmyName(sub) ? hybridReads : provider).fetchAbout(sub);
 export const fetchRules: ReaderProvider["fetchRules"] = (sub) =>
   (isLemmyName(sub) ? hybridReads : provider).fetchRules(sub);
+export const fetchLinkFlairs: ReaderProvider["fetchLinkFlairs"] = (sub) =>
+  isLemmyName(sub) ? Promise.resolve([]) : provider.fetchLinkFlairs(sub);
 export const fetchModerators: ReaderProvider["fetchModerators"] = (sub) =>
   (isLemmyName(sub) ? hybridReads : provider).fetchModerators(sub);
 export const fetchUserAbout: ReaderProvider["fetchUserAbout"] = (name) =>

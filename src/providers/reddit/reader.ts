@@ -11,6 +11,7 @@ import type {
   ProfileSection,
   ProfileSort,
   SubredditRule,
+  PostFlair,
   UserAbout,
   CommentNode,
   ProfileSearchSort,
@@ -41,6 +42,7 @@ import {
   normalizeListingComment,
   normalizeModerators,
   normalizeRules,
+  normalizeLinkFlairs,
   normalizeUserAbout,
   normalizeComments,
   normalizePost,
@@ -785,6 +787,10 @@ async function fetchRules(sub: string): Promise<SubredditRule[]> {
   return normalizeRules(await json(prefix(sub) + "/about/rules.json?raw_json=1"));
 }
 
+async function fetchLinkFlairs(sub: string): Promise<PostFlair[]> {
+  return normalizeLinkFlairs(await json(prefix(sub) + "/api/link_flair_v2.json?raw_json=1"));
+}
+
 async function fetchModerators(sub: string): Promise<Moderator[]> {
   return normalizeModerators(await json(prefix(sub) + "/about/moderators.json?raw_json=1"));
 }
@@ -890,6 +896,7 @@ export const redditReader: ReaderProvider = {
   fetchModerated,
   fetchFriends,
   fetchRules,
+  fetchLinkFlairs,
   fetchModerators,
   fetchWiki,
   runAction,

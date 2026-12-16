@@ -247,6 +247,8 @@ export type UserAbout = {
 export type Friend = { name: string; addedAt: number };
 
 export type SubredditRule = { title: string; description: string };
+/** A post flair a community offers; `editable` lets the poster change its text. */
+export type PostFlair = Flair & { id: string; editable: boolean };
 
 export type Moderator = { name: string; since: number; permissions: string[] };
 

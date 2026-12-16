@@ -467,6 +467,7 @@ export const lemmyReader: ReaderProvider = {
   fetchFriends: async () => [],
   // A Lemmy community's rules are part of its sidebar.
   fetchRules: async () => [],
+  fetchLinkFlairs: async () => [],
   fetchModerators: reads.fetchModerators,
   fetchWiki: async () => "",
   runAction: (op, args = {}) => bridge("action", undefined, { op, args }),
