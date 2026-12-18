@@ -230,6 +230,29 @@
   background: var(--surface);
 }
 
+/* Scrolling down slides the bars away (lib/hideBars.ts). The feed's app bar
+   floats over its list; the others are in flow, so a negative margin lets the
+   list take their space. Both include the 1px border. */
+.appbar,
+.bottom-bar {
+  transition:
+    border-color 150ms,
+    transform var(--dur-short) var(--ease-emph),
+    margin var(--dur-short) var(--ease-emph);
+}
+
+.screen.bars-hidden > .appbar:not(.is-static) {
+  transform: translateY(calc(-100% - 1px));
+}
+
+.screen.bars-hidden > .appbar.is-static {
+  margin-top: calc(-1px - var(--appbar-h));
+}
+
+.screen.bars-hidden > .bottom-bar {
+  margin-bottom: -57px;
+}
+
 .appbar-title {
   flex: 1;
   min-width: 0;

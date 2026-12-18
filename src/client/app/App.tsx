@@ -33,6 +33,7 @@ import {
   resolveInstanceLink,
 } from "../lib/hybrid";
 import { paneLayout, setSelectedPost, useWindowSize } from "../lib/panes";
+import { installHideBars } from "../lib/hideBars";
 import { installRipple } from "../lib/ripple";
 import { recentCommunities } from "../lib/site";
 import { ensureAccount, useAccount } from "../lib/account";
@@ -324,6 +325,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
   const ignorePops = useRef(0);
 
   useEffect(() => installRipple(), []);
+  useEffect(() => installHideBars(), []);
 
   // Load the viewer's subscribed communities in the background for the drawer.
   useEffect(() => {
