@@ -266,6 +266,12 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
   const listRef = useRef<HTMLDivElement>(null);
   const pendingLayout = useRef<LayoutSnapshot | null>(null);
   const collapsedRef = useRef(collapsed);
+  // Outside a comment's context (inbox, profile), threads arrive collapsed;
+  // each top-level comment only once, so one the reader expanded stays open.
+  const seenTop = useRef(new Set<string>());
+  // A ref, so changing the setting doesn't reload an open thread.
+  const collapseByDefault = useRef(prefs.collapseComments);
+  collapseByDefault.current = prefs.collapseComments;
   const removing = useRef(false);
   const captureLayout = useCallback(() => {
     if (listRef.current)
@@ -296,6 +302,20 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
           setTree((current) =>
             keep && current ? keepLoadedReplies(current, data.comments) : data.comments,
           );
+          if (!focus && collapseByDefault.current) {
+            const fresh = data.comments.filter(
+              (node) =>
+                !seenTop.current.has(node.id) &&
+                (node.replies.length || node.moreReplies),
+            );
+            for (const node of data.comments) seenTop.current.add(node.id);
+            if (fresh.length)
+              setCollapsed((current) => {
+                const next = new Set(current);
+                for (const node of fresh) next.add(node.id);
+                return next;
+              });
+          }
           setMoreRoot(data.moreComments);
           setNotice(data.notice ?? "");
           setStatus("idle");
@@ -309,7 +329,7 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
         },
       );
     },
-    [postId, thread, captureLayout],
+    [postId, thread, focus, captureLayout],
   );
 
   useEffect(() => {
@@ -478,6 +498,23 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
     [captureLayout],
   );
 
+  const loadRepliesRef = useRef<(parent: CommentNode) => Promise<void>>(undefined);
+  const rowsRef = useRef<Row[]>([]);
+  /** Expanding a comment also loads the replies Reddit held back under it. */
+  const toggleComment = useCallback(
+    (id: string) => {
+      const expanding = collapsedRef.current.has(id);
+      toggle(id);
+      if (!expanding) return;
+      const row = rowsRef.current.find(
+        (r) => r.type === "comment" && r.node.id === id,
+      );
+      if (row?.type === "comment" && row.node.moreReplies)
+        void loadRepliesRef.current?.(row.node);
+    },
+    [toggle],
+  );
+
   const loadReplies = useCallback(
     async (parent: CommentNode) => {
       if (!post) return;
@@ -504,6 +541,7 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
     },
     [post, sort, captureLayout, archiveOnly],
   );
+  loadRepliesRef.current = loadReplies;
 
   // What the archive can restore in a thread Reddit still shows. Removals by
   // their authors are left alone. The archive only has Reddit's posts.
@@ -560,6 +598,7 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
     return out;
   }, [shownTree, collapsed]);
 
+  rowsRef.current = rows;
   useLayoutEffect(() => {
     collapsedRef.current = collapsed;
     const before = pendingLayout.current;
@@ -1410,7 +1449,7 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
                 collapsed={row.collapsed}
                 hiddenCount={row.hidden}
                 focused={row.node.id === focus}
-                onToggle={toggle}
+                onToggle={toggleComment}
                 onActions={commentActions}
                 swipe={commentSwipe}
                 readOnly={archiveOnly}

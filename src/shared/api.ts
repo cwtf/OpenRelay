@@ -343,6 +343,8 @@ export type Prefs = {
   linksInApp: boolean;
   /** Load the next top-level comments when the list nears its end. */
   autoLoadComments: boolean;
+  /** Open threads with top-level comments collapsed (not a comment's context). */
+  collapseComments: boolean;
 };
 
 export const DEFAULT_PREFS: Prefs = {
@@ -367,6 +369,7 @@ export const DEFAULT_PREFS: Prefs = {
   offlineFeedCount: 25,
   linksInApp: true,
   autoLoadComments: true,
+  collapseComments: true,
 };
 
 export type InitResponse = {

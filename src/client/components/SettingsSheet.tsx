@@ -528,6 +528,12 @@ export const SettingsSheet = ({ onClosed }: { onClosed: () => void }) => {
             value={prefs.autoLoadComments}
             onChange={set("autoLoadComments")}
           />
+          <Toggle
+            label="Collapse comments by default"
+            hint="Threads open collapsed, except a comment opened from the inbox or a profile"
+            value={prefs.collapseComments}
+            onChange={set("collapseComments")}
+          />
 
           {readerHost().inAppLinks ? (
             <>
