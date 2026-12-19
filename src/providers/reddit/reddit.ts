@@ -549,6 +549,8 @@ export function parseRoute(href: string): PageRoute | null {
       sort: "hot",
       timeframe,
       postId: "t3_" + parts[1],
+      // `/comments/<post>/<slug or "comment">/<comment>/`: a linked comment.
+      ...(/^[a-z0-9]+$/i.test(parts[3] ?? "") ? { commentId: "t1_" + parts[3] } : {}),
       commentSort: url.searchParams.get("sort") ?? undefined,
     };
   if (parts[0] === "search" && parts.length === 1)

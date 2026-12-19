@@ -46,6 +46,16 @@ void test('opens Reddit post permalinks in the reader', () => {
     kind: 'post',
     id: 'xyz9',
   });
+  assert.deepEqual(resolveLink('https://www.reddit.com/r/x/comments/12nzku/comment/c6wpfi7/'), {
+    kind: 'post',
+    id: '12nzku',
+    comment: 't1_c6wpfi7',
+  });
+  assert.deepEqual(resolveLink('/r/x/comments/abc/title/def/?context=3'), {
+    kind: 'post',
+    id: 'abc',
+    comment: 't1_def',
+  });
   assert.deepEqual(resolveLink('https://redd.it/q1w2e3'), {
     kind: 'post',
     id: 'q1w2e3',

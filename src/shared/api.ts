@@ -411,6 +411,8 @@ export type PageRoute = {
   sort: FeedSort;
   timeframe: Timeframe;
   postId?: string;
+  /** The linked comment (`t1_…`) a post URL opens at. */
+  commentId?: string;
   commentSort?: string;
   query?: string;
   searchSort?: string;
@@ -442,7 +444,7 @@ export type ModFilter = "all" | "links" | "comments";
 
 /** Where a link leads: a post or community in the reader, or elsewhere. */
 export type LinkTarget =
-  | { kind: "post"; id: string }
+  | { kind: "post"; id: string; comment?: string }
   | { kind: "sub"; name: string }
   | { kind: "external"; url: string };
 

@@ -176,7 +176,7 @@ const initialStack = (): Entry[] => {
     return [
       {
         key: nextKey(),
-        route: { kind: "post", id: entryRoute.postId },
+        route: { kind: "post", id: entryRoute.postId, focus: entryRoute.commentId },
         phase: "idle",
       },
     ];
@@ -684,7 +684,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
         resolveInstanceLink(href) ??
         (site.resolveLink ? site.resolveLink(href) : resolveLink(href));
       if (!target) return;
-      if (target.kind === "post") openPost(target.id);
+      if (target.kind === "post") openPost(target.id, target.comment);
       else if (target.kind === "sub") openCommunity(target.name);
       else openUrl(target.url);
     },

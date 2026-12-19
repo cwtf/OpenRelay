@@ -27,6 +27,12 @@ test("recognizes supported Reddit routes and preserves sorting and search", () =
     parseRoute("https://old.reddit.com/r/test/comments/abc/title/")?.postId,
     "t3_abc",
   );
+  assert.equal(parseRoute("https://old.reddit.com/r/test/comments/abc/title/")?.commentId, undefined);
+  assert.equal(
+    parseRoute("https://www.reddit.com/r/cscareerquestions/comments/12nzku/comment/c6wpfi7/")?.commentId,
+    "t1_c6wpfi7",
+  );
+  assert.equal(parseRoute("https://www.reddit.com/r/test/comments/abc/title/def/")?.commentId, "t1_def");
   assert.equal(
     parseRoute("https://www.reddit.com/search/?q=hello")?.query,
     "hello",

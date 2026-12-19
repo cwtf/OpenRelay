@@ -32,8 +32,9 @@ export const resolveLink = (href: string): LinkTarget | null => {
     if (id && /^[a-z0-9]+$/i.test(id)) return { kind: 'post', id };
   }
   if (REDDIT_HOST.test(url.hostname)) {
-    const post = url.pathname.match(/^\/(?:r\/[^/]+\/)?comments\/([a-z0-9]+)/i);
-    if (post?.[1]) return { kind: 'post', id: post[1] };
+    // `/comments/<post>/<slug or "comment">/<comment>`: a linked comment.
+    const post = url.pathname.match(/^\/(?:r\/[^/]+\/)?comments\/([a-z0-9]+)(?:\/[^/]+\/([a-z0-9]+))?/i);
+    if (post?.[1]) return { kind: 'post', id: post[1], ...(post[2] ? { comment: `t1_${post[2]}` } : {}) };
     const sub = url.pathname.match(/^\/r\/([A-Za-z0-9_]{2,21})\/?$/);
     if (sub?.[1]) return { kind: 'sub', name: sub[1] };
   }
