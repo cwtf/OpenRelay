@@ -375,7 +375,15 @@ async function htmlComments(
  * of a long list follows the last piece. Reddit sends only the replies after
  * those already shown, so the screen keeps those.
  */
-async function htmlReplies(post: string, comment: string): Promise<RepliesResponse> {
+async function htmlReplies(
+  post: string,
+  comment: string,
+  sort: CommentSort,
+): Promise<RepliesResponse> {
+  // The thread on screen may not have come from this session's HTML (read
+  // from JSON before Reddit refused it, a single thread, or a minute-old
+  // copy): read the post's HTML to learn where this comment's replies are.
+  if (!moreReplies.has(comment)) await htmlPost(post, sort, 500).catch(() => undefined);
   let next = moreReplies.get(comment);
   if (!next)
     throw new ApiFailure("Reddit did not return this thread. Open it on Reddit to continue.");
@@ -474,7 +482,7 @@ async function fetchReplies(
   sort: CommentSort,
   _op: string,
 ): Promise<RepliesResponse> {
-  return orHtml(() => jsonReplies(post, comment, sort), () => htmlReplies(post, comment));
+  return orHtml(() => jsonReplies(post, comment, sort), () => htmlReplies(post, comment, sort));
 }
 async function jsonReplies(
   post: string,
