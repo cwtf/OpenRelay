@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import type { CommentNode } from "../../shared/api.ts";
-import { keepLoadedReplies, withMoreReplies } from "./replies.ts";
+import { allComments, keepLoadedReplies, unloadedBranches, withMoreReplies } from "./replies.ts";
 
 const node = (id: string, replies: CommentNode[] = []): CommentNode => ({
   id,
@@ -62,4 +62,15 @@ test("a reloaded thread keeps replies opened in the shown one", () => {
   assert.equal(merged[0]!.moreReplies, false);
   // The new copy wins where it has as much or more.
   assert.deepEqual(merged[1]!.replies[0]!.replies.map((n) => n.id), ["b1x"]);
+});
+
+test("lists every loaded comment in reading order, and the branches left to load", () => {
+  const tree = [node("t1_a", [node("t1_b", [node("t1_c")])]), node("t1_d")];
+  tree[0]!.replies[0]!.moreReplies = false;
+  assert.deepEqual(
+    allComments(tree).map((entry) => `${entry.node.id}:${entry.depth}`),
+    ["t1_a:0", "t1_b:1", "t1_c:2", "t1_d:0"],
+  );
+  assert.deepEqual(unloadedBranches(tree).map((n) => n.id), ["t1_a", "t1_c", "t1_d"]);
+  assert.deepEqual(unloadedBranches(tree, new Set(["t1_a"])).map((n) => n.id), ["t1_c", "t1_d"]);
 });

@@ -65,7 +65,12 @@ import {
   decodeEntities,
   savableInBody,
 } from "../lib/markdown";
-import { keepLoadedReplies, withMoreReplies } from "../lib/replies";
+import {
+  allComments,
+  keepLoadedReplies,
+  unloadedBranches,
+  withMoreReplies,
+} from "../lib/replies";
 import { isAnimated, type SavedMedia } from "../lib/savedMedia";
 import { isSaved, toggleSaved } from "../lib/savedMediaStore";
 import {
@@ -159,6 +164,9 @@ const findPath = (
   }
   return null;
 };
+
+/** Time between requests while loading every comment, as saving a feed for offline paces itself. */
+const LOAD_ALL_PAUSE_MS = 1100;
 
 const escapeRegExp = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -260,6 +268,12 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
   const [archiveOnly, setArchiveOnly] = useState(false);
   const archiveOnlyRef = useRef(false);
   const [archiveLimit, setArchiveLimit] = useState(ARCHIVE_LIMIT);
+  /** "Load all" in progress: how many loads it has done. */
+  const [loadingAll, setLoadingAll] = useState<number | null>(null);
+  const stopAll = useRef(false);
+  useEffect(() => () => void (stopAll.current = true), []);
+  /** A comment to scroll to once the collapsed comments above it have opened. */
+  const pendingScroll = useRef<string | null>(null);
 
   // List animations: snapshot row positions before a tree change, then play
   // fade/move animations once React has committed the new rows.
@@ -406,15 +420,12 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
     }
   };
 
-  const loadMoreRoot = () => {
-    if (archiveOnly) {
-      void restoreThread(archiveLimit + ARCHIVE_MORE);
-      return;
-    }
+  const loadMoreRoot = (): Promise<void> => {
+    if (archiveOnly) return restoreThread(archiveLimit + ARCHIVE_MORE);
     const next = limit + 60;
     setLimit(next);
     setStatus("more");
-    void load(sort, next, true, true);
+    return load(sort, next, true, true);
   };
 
   // Automatic "Load more comments": the root row's next page loads as the list
@@ -441,7 +452,7 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
       ([entry]) => {
         if (!entry?.isIntersecting || autoCount.current === topLevel) return;
         autoCount.current = topLevel;
-        loadMoreRootRef.current();
+        void loadMoreRootRef.current();
       },
       { root, rootMargin: "800px 0px" },
     );
@@ -498,7 +509,7 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
     [captureLayout],
   );
 
-  const loadRepliesRef = useRef<(parent: CommentNode) => Promise<void>>(undefined);
+  const loadRepliesRef = useRef<(parent: CommentNode) => Promise<boolean>>(undefined);
   const rowsRef = useRef<Row[]>([]);
   /** Expanding a comment also loads the replies Reddit held back under it. */
   const toggleComment = useCallback(
@@ -516,8 +527,8 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
   );
 
   const loadReplies = useCallback(
-    async (parent: CommentNode) => {
-      if (!post) return;
+    async (parent: CommentNode): Promise<boolean> => {
+      if (!post) return false;
       setLoadingIds((current) => new Set(current).add(parent.id));
       try {
         const result = archiveOnly
@@ -529,8 +540,10 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
             ? mapTree(current, parent.id, (node) => withMoreReplies(node, result))
             : current,
         );
+        return true;
       } catch (err) {
         toast(err instanceof Error ? err.message : "Could not load replies");
+        return false;
       } finally {
         setLoadingIds((current) => {
           const next = new Set(current);
@@ -604,6 +617,9 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
     const before = pendingLayout.current;
     pendingLayout.current = null;
     if (before && listRef.current) animateLayout(listRef.current, before);
+    const target = pendingScroll.current;
+    pendingScroll.current = null;
+    if (target) scrollToComment(target);
   }, [rows, collapsed]);
 
   const query = search.open ? search.query.trim() : "";
@@ -612,27 +628,80 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
       query.length >= 2 ? new RegExp(`(${escapeRegExp(query)})`, "gi") : null,
     [query],
   );
+  // Search and jumps cover every loaded comment, under collapsed ones too.
+  const loaded = useMemo(() => (shownTree ? allComments(shownTree) : []), [shownTree]);
   const matches = useMemo(() => {
     if (!highlight) return [];
     const test = new RegExp(escapeRegExp(query), "i");
-    return rows.flatMap((row) =>
-      row.type === "comment" &&
-      test.test(decodeEntities(row.node.body))
-        ? [row.node.id]
-        : [],
+    return loaded.flatMap(({ node }) =>
+      test.test(decodeEntities(node.body)) ? [node.id] : [],
     );
-  }, [rows, highlight, query]);
+  }, [loaded, highlight, query]);
 
   const targets = useMemo(() => {
     if (search.open && highlight) return matches;
-    return rows.flatMap((row) => {
-      if (row.type !== "comment") return [];
-      if (navMode === "op") return row.node.isSubmitter ? [row.node.id] : [];
+    return loaded.flatMap(({ node, depth }) => {
+      if (navMode === "op") return node.isSubmitter ? [node.id] : [];
       if (navMode === "me")
-        return row.node.author.toLowerCase() === me ? [row.node.id] : [];
-      return row.depth === 0 ? [row.node.id] : [];
+        return node.author.toLowerCase() === me ? [node.id] : [];
+      return depth === 0 ? [node.id] : [];
     });
-  }, [rows, navMode, me, matches, search.open, highlight]);
+  }, [loaded, navMode, me, matches, search.open, highlight]);
+
+  const unloaded = useMemo(() => (tree ? unloadedBranches(tree).length : 0), [tree]);
+  const moreLeft = unloaded > 0 || (moreRoot && !archiveOnly);
+  const treeRef = useRef(tree);
+  treeRef.current = tree;
+  const moreRootRef = useRef(moreRoot);
+  moreRootRef.current = moreRoot && !archiveOnly;
+
+  /**
+   * Loads every comment Reddit held back, one request at a time: the next
+   * top-level page while there is one, then each "more replies" branch. Each
+   * branch is tried once, and the top level stops when a page adds nothing.
+   */
+  const loadAll = async () => {
+    stopAll.current = false;
+    const tried = new Set<string>();
+    let done = 0;
+    let rootTried = -1;
+    setLoadingAll(done);
+    while (!stopAll.current) {
+      const current = treeRef.current ?? [];
+      let ok = true;
+      if (moreRootRef.current && rootTried !== current.length) {
+        rootTried = current.length;
+        await loadMoreRootRef.current();
+      } else {
+        const next = unloadedBranches(current, tried)[0];
+        if (!next) break;
+        tried.add(next.id);
+        ok = (await loadRepliesRef.current?.(next)) ?? false;
+      }
+      if (!ok) break;
+      setLoadingAll(++done);
+      // Also lets the loaded comments render before the next pick.
+      await new Promise((resolve) => setTimeout(resolve, LOAD_ALL_PAUSE_MS));
+    }
+    setLoadingAll(null);
+  };
+
+  /** Opens the collapsed comments above `id`, then scrolls to it. */
+  const reveal = (id: string) => {
+    const path = findPath(shownTree ?? [], id) ?? [];
+    const closed = path.slice(0, -1).filter((node) => collapsed.has(node.id));
+    if (!closed.length) {
+      scrollToComment(id);
+      return;
+    }
+    pendingScroll.current = id;
+    captureLayout();
+    setCollapsed((current) => {
+      const next = new Set(current);
+      for (const node of closed) next.delete(node.id);
+      return next;
+    });
+  };
 
   const scrollToComment = useCallback((id: string) => {
     const scroller = scrollerRef.current;
@@ -698,15 +767,23 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
       const next = (matchIndex + direction + targets.length) % targets.length;
       setMatchIndex(next);
       const id = targets[next];
-      if (id) scrollToComment(id);
+      if (id) reveal(id);
       return;
     }
     const base = scroller.getBoundingClientRect().top;
     const viewTop = scroller.scrollTop + coveredTop(scroller);
+    const row = (id: string) => scroller.querySelector<HTMLElement>(`[data-cid="${id}"]`);
+    // A comment under a collapsed one sits just after that comment's row.
     const offsets = targets.map((id) => {
-      const el = scroller.querySelector<HTMLElement>(`[data-cid="${id}"]`);
+      let el = row(id);
+      let after = 0;
+      if (!el) {
+        const closed = findPath(shownTree ?? [], id)?.find((node) => collapsed.has(node.id));
+        el = closed ? row(closed.id) : null;
+        after = el?.offsetHeight ?? 0;
+      }
       return el
-        ? el.getBoundingClientRect().top - base + scroller.scrollTop
+        ? el.getBoundingClientRect().top - base + scroller.scrollTop + after
         : 0;
     });
     let index = -1;
@@ -725,8 +802,8 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
       }
     }
     const id = index >= 0 ? targets[index] : undefined;
-    if (id) scrollToComment(id);
-    else toast("End of comments");
+    if (id) reveal(id);
+    else toast(moreLeft ? "End of the loaded comments" : "End of comments");
   };
 
   const openReply = (parentId: string, author: string, quote: string) => {
@@ -1271,6 +1348,36 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
           </>
         )}
       </header>
+      {tree && (loadingAll !== null || moreLeft) && ((search.open && highlight) || navMode !== "top") ? (
+        <div className="load-all">
+          <div className="archive-bar" role="status">
+            {loadingAll !== null ? (
+              <>
+                <span className="spinner" aria-hidden />
+                <span className="grow">
+                  Loading comments · {plural(loadingAll, "load")} done
+                  {unloaded ? `, ${unloaded} left` : ""}
+                </span>
+                <button type="button" className="btn is-text" onClick={() => (stopAll.current = true)}>
+                  Stop
+                </button>
+              </>
+            ) : (
+              <>
+                <Icon name="info" />
+                <span className="grow">
+                  {unloaded
+                    ? `${plural(unloaded, "branch", "branches")} of replies not loaded`
+                    : "More comments not loaded"}
+                </span>
+                <button type="button" className="btn is-text" onClick={() => void loadAll()}>
+                  {search.open && highlight ? "Search all" : "Load all"}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
 
       <div className="scroller post-page" ref={scrollerRef}>
         {archiveOnly ? (
@@ -1475,7 +1582,7 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
               depth={0}
               label={archiveOnly ? "Load more from archive" : "Load more comments"}
               loading={status === "more"}
-              onClick={loadMoreRoot}
+              onClick={() => void loadMoreRoot()}
             />
           ) : null}
           {autoLoad ? <div ref={autoMoreRef} aria-hidden="true" /> : null}

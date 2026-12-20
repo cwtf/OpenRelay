@@ -4136,6 +4136,12 @@ button.appbar-title {
   background: var(--surface);
 }
 
+/* "Load all" under the post's header, while searching or jumping between OP's or your comments. */
+.load-all {
+  padding: 6px 12px;
+  background: var(--surface);
+}
+
 /* Above removed comments it sits under the comments bar, so it sticks there. */
 .comments .archive-restore {
   top: 44px;

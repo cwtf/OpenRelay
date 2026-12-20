@@ -54,3 +54,25 @@ export function keepLoadedReplies(
     });
   return merge(fresh);
 }
+
+/** Every loaded comment in reading order, collapsed ones' replies included. */
+export function allComments(
+  nodes: CommentNode[],
+  depth = 0,
+  out: { node: CommentNode; depth: number }[] = [],
+): { node: CommentNode; depth: number }[] {
+  for (const node of nodes) {
+    out.push({ node, depth });
+    allComments(node.replies, depth + 1, out);
+  }
+  return out;
+}
+
+/** Comments whose "more replies" haven't been loaded, skipping `tried` ones. */
+export const unloadedBranches = (
+  nodes: CommentNode[],
+  tried: ReadonlySet<string> = new Set(),
+): CommentNode[] =>
+  allComments(nodes)
+    .map((entry) => entry.node)
+    .filter((node) => node.moreReplies && !tried.has(node.id));
