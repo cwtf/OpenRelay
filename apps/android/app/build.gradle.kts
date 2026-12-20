@@ -23,8 +23,8 @@ android {
         applicationId = "io.github.cwtf.openrelay"
         minSdk = 29
         targetSdk = 36
-        versionCode = 30
-        versionName = "0.5.7"
+        versionCode = 31
+        versionName = "0.5.8"
     }
 
     signingConfigs {
