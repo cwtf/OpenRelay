@@ -35,7 +35,7 @@ import { Sheet, SheetItem } from "../components/Sheet";
 import { VoteLinks } from "../components/VoteLinks";
 import { useAbout } from "./FeedScreen";
 import { currentAccount, useAccount } from "../lib/account";
-import { fetchContext, fetchPost, fetchReplies, entryRoute, site } from "../lib/api";
+import { fetchContext, fetchItemsById, fetchPost, fetchReplies, entryRoute, site } from "../lib/api";
 import { isLemmyItem } from "../lib/hybrid";
 import {
   ARCHIVE_NAME,
@@ -806,6 +806,55 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
     else toast(moreLeft ? "End of the loaded comments" : "End of comments");
   };
 
+  // The composer's own preview URLs expire as soon as its sheet closes.
+  const previews = useRef(new Map<Record<string, InlineMedia>, string[]>());
+  useEffect(() => {
+    for (const [media, urls] of previews.current) {
+      if (loaded.some(({ node }) => node.media === media)) continue;
+      urls.forEach((url) => URL.revokeObjectURL(url));
+      previews.current.delete(media);
+    }
+  }, [loaded]);
+  useEffect(() => () => {
+    for (const urls of previews.current.values()) urls.forEach((url) => URL.revokeObjectURL(url));
+    previews.current.clear();
+  }, []);
+
+  const previewUploads = (posted: CommentNode, text: string, files: ReadonlyMap<string, File>) => {
+    if (site.name !== "Reddit" || posted.removed) return posted;
+    const pending = [...files].filter(([id]) =>
+      !posted.media?.[id] && (text.includes(`![img](${id})`) || text.includes(`![gif](${id})`)),
+    );
+    if (!pending.length) return posted;
+    const media = { ...posted.media };
+    const urls = pending.map(([id, file]) => {
+      const url = URL.createObjectURL(file);
+      media[id] = { url, width: 0, height: 0 };
+      return url;
+    });
+    previews.current.set(media, urls);
+    // Reddit may list the comment before its body or media_metadata. Only
+    // replace this preview, never a newer edit, deletion or refreshed thread.
+    const refresh = async () => {
+      for (const delay of [1500, 3000]) {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        if (!fetchItemsById || !previews.current.has(media)) return;
+        const [item] = await fetchItemsById([{ id: posted.id, postId }]).catch(() => []);
+        if (item?.type !== "comment" || item.comment.id !== posted.id) continue;
+        const fresh = item.comment;
+        if (!pending.every(([id]) => fresh.media?.[id])) continue;
+        setTree((current) => current && mapTree(current, posted.id, (node) =>
+          node.media === media && node.body === text
+            ? { ...node, body: fresh.body, media: fresh.media }
+            : node,
+        ));
+        return;
+      }
+    };
+    void refresh();
+    return { ...posted, body: text, media };
+  };
+
   const openReply = (parentId: string, author: string, quote: string) => {
     nav.openSheet((onClosed) => (
       <ReplySheet
@@ -814,14 +863,14 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
         author={author}
         quote={quote}
         onClosed={onClosed}
-        onPosted={(posted) => {
+        onPosted={(posted, text, files) => {
           // Not found in Reddit's answer or listings: show the thread afresh.
           if (!posted) {
             void load(sort, limit, true);
             return;
           }
           const comment = {
-            ...posted,
+            ...previewUploads(posted, text, files),
             isSubmitter: Boolean(post && posted.author === post.author),
           };
           captureLayout();
@@ -871,15 +920,13 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
           quote=""
           editing={{ id: node.id, text: decodeEntities(node.body) }}
           onClosed={onClosed}
-          onPosted={(updated) =>
-            updated
-              ? setTree((current) =>
-                  current
-                    ? mapTree(current, node.id, (n) => ({ ...n, body: updated.body, edited: true }))
-                    : current,
-                )
-              : void load(sort, limit, true)
-          }
+          onPosted={(updated, text, files) => {
+            if (!updated) return void load(sort, limit, true);
+            const { body, media } = previewUploads(updated, text, files);
+            setTree((current) =>
+              current && mapTree(current, node.id, (n) => ({ ...n, body, media, edited: true })),
+            );
+          }}
         />
       )),
   };

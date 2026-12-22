@@ -101,9 +101,8 @@ type ReplySheetProps = {
   community?: string;
   author: string;
   quote: string;
-  /** Called with the new comment when Reddit returns it. */
-  /** The posted comment, or undefined when the site's answer didn't give it. */
-  onPosted?: (comment: CommentNode | undefined) => void;
+  /** The thread can preview uploads while Reddit finishes processing them. */
+  onPosted?: (comment: CommentNode | undefined, text: string, files: ReadonlyMap<string, File>) => void;
   /** Edit your own comment or post (`t1_`/`t3_`) instead of replying. */
   editing?: { id: string; text: string };
   onClosed: () => void;
@@ -134,6 +133,7 @@ export const ReplySheet = ({
   const picker = useRef<HTMLInputElement>(null);
   const pendingSelection = useRef<[number, number] | null>(null);
   const uploadUrls = useRef<string[]>([]);
+  const uploadFiles = useRef(new Map<string, File>());
   const latestText = useRef(text);
   latestText.current = text;
   const { prefs } = usePrefs();
@@ -224,6 +224,7 @@ export const ReplySheet = ({
         const { markdown, ref } = await uploadImage(picked);
         const url = URL.createObjectURL(picked);
         uploadUrls.current.push(url);
+        uploadFiles.current.set(ref, picked);
         setUploads((current) => ({ ...current, [ref]: { url, width: 0, height: 0 } }));
         if (link) setLinks((current) => ({ ...current, [ref]: link }));
         insert(markdown, at);
@@ -304,7 +305,7 @@ export const ReplySheet = ({
               ? "Edit saved"
               : "Reply sent",
         );
-        onPosted?.(result.comment);
+        onPosted?.(result.comment, result.linked ? fallback : text, uploadFiles.current);
         close();
       })
       .catch((error: unknown) => {

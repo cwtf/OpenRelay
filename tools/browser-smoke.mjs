@@ -112,6 +112,7 @@ const htmlRequests = [];
 const writes = [];
 /** The comment created by the last /api/comment, served by /api/info. */
 let postedReply = null;
+let imageReads = 0;
 let replies = 0;
 /** What reached Reddit's S3 bucket (a fixture here). */
 const uploads = [];
@@ -235,6 +236,13 @@ await context.route(/^https:\/\/(www|old)\.reddit\.com\//, async (route) => {
   if (url.pathname === "/api/info.json" && url.searchParams.get("id") === post.name) {
     infoLookups.push(url.searchParams.get("id"));
     return route.fulfill({ status: 403, contentType: "application/json", body: "{}" });
+  }
+  // An image-only reply can have an ID before its body and image are ready.
+  if (url.pathname === "/api/info.json" && url.searchParams.get("id") === "t1_mine3") {
+    imageReads++;
+    const data = { ...postedReply, body: imageReads === 1 ? "" : "![img](fixtureasset1)" };
+    if (imageReads < 3) delete data.media_metadata;
+    return route.fulfill({ json: { data: { children: [{ kind: "t1", data }] } } });
   }
   if (url.pathname === "/api/info.json")
     return route.fulfill({
@@ -415,7 +423,7 @@ try {
   await app.getByRole("button", { name: post.title, exact: true }).click();
   await app
     .getByText("An actual nested comment fixture", { exact: true })
-    .waitFor();
+    .click(); // Top-level threads start collapsed.
   await app.getByText("A nested reply", { exact: true }).waitFor();
   await app.locator(".screen.is-entering").waitFor({ state: "detached" });
   // A 1280px window is Relay's dual pane: the post opens beside the feed
@@ -571,6 +579,18 @@ try {
   await app.locator(".toast", { hasText: "Saved for replies" }).last().waitFor();
   await page.keyboard.press("Escape");
   await app.locator(".viewer").waitFor({ state: "detached" });
+  // Keep the picked file visible after the composer closes, then switch to Reddit's copy.
+  box = await openReply();
+  await app.locator('input[type="file"]').setInputFiles({ name: "only.png", mimeType: "image/png", buffer: png });
+  await app.waitForFunction(() => document.querySelector("textarea")?.value.includes("![img]("));
+  await app.getByRole("button", { name: "Send", exact: true }).click();
+  const imageOnly = app.locator('[data-cid="t1_mine3"] .comment-body');
+  await imageOnly.waitFor({ state: "attached" });
+  await app.locator(".sheet").waitFor({ state: "detached" });
+  assert.equal(await imageOnly.locator('img[src^="blob:"]').count(), 1);
+  await imageOnly.locator("img").evaluate((img) => img.decode());
+  await imageOnly.locator('img[src="https://i.redd.it/upload.png"]').waitFor({ timeout: 8000 });
+  assert.equal(writes.filter((write) => write.path === "/api/comment").length, 3);
   // Images saved on Lemmy share the list (written here as if saved there).
   await app.evaluate(async (images) => {
     const key = "openrelay:saved-media";
@@ -1158,7 +1178,8 @@ try {
     1,
   );
   await app.getByText("A deferred comment", { exact: true }).waitFor();
-  await app.getByRole("button", { name: "Load more replies" }).first().click();
+  // Expanding the collapsed parent loads its missing replies.
+  await app.getByText(/A comment from new Reddit/).click();
   await app.getByText("A reply loaded with its cursor", { exact: true }).waitFor();
   // Dual pane also loads the community's feed beside the post.
   assert.ok(
