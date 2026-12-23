@@ -42,7 +42,7 @@ export type AIConfig = { provider: string; base: string; model: string; key: str
 export type Thread = { post: PostDetail; comments: CommentNode[] };
 export type ActiveThread = Thread & { reveal(id: string): void };
 export type Source = { post: string; comment?: string; author: string; title: string; quote?: string };
-export type Turn = { question: string; answer: string; sources: (Source & { number: number })[] };
+export type Turn = { question: string; answer: string; sources: (Source & { number: number })[]; trace?: string[] };
 
 export function endpoint(config: AIConfig, listing = false) {
   const provider = providers.find(p => p.name === config.provider);
@@ -78,6 +78,7 @@ export function savedConfig(value: string | null): AIConfig | null {
 
 export type Message = { role: "user" | "assistant"; content: string };
 export type Complete = (instruction: string, messages: Message[]) => Promise<string>;
+export class TransientAIError extends Error {}
 
 async function requestAI(host: ReaderHost, config: AIConfig, { url, format }: ReturnType<typeof endpoint>,
   signal: AbortSignal, body: string | null) {
@@ -99,14 +100,16 @@ async function requestAI(host: ReaderHost, config: AIConfig, { url, format }: Re
       result = { status: response.status, body: response.ok ? await response.text() : "" };
     }
   } catch {
-    throw new Error("Couldn’t reach the AI service. Check the server and access in API settings.");
+    signal.throwIfAborted();
+    throw new TransientAIError("Couldn’t reach the AI service. Check the server and access in API settings.");
   }
   signal.throwIfAborted();
   const { status } = result;
   if (status === 403 && config.provider === "Ollama" && host.name === "extension")
     throw new Error("Ollama denied access. See API settings for the extension origin to allow.");
   if (status === 401 || status === 403) throw new Error("Access denied. Check your key and model permissions.");
-  if (status === 429) throw new Error("Rate or usage limit reached. Try again later.");
+  if (status === 429) throw new TransientAIError("Rate or usage limit reached. Try again later.");
+  if (status === 408 || status >= 500) throw new TransientAIError(`AI service returned HTTP ${status}.`);
   if (status < 200 || status >= 300) throw new Error(`AI service returned HTTP ${status}. Check the model ID and endpoint.`);
   return result.body;
 }
@@ -128,16 +131,17 @@ export async function listModels(host: ReaderHost, config: AIConfig, signal: Abo
   return [...ids].sort();
 }
 
-export function completion(host: ReaderHost, config: AIConfig, signal: AbortSignal): Complete {
+export function completion(host: ReaderHost, config: AIConfig, signal: AbortSignal, outputLimit?: number): Complete {
   const { url, format } = endpoint(config);
   const { model } = config;
   return async (instruction, messages) => {
     signal.throwIfAborted();
     const body = JSON.stringify(format === "responses"
-      ? { model, instructions: instruction, input: messages, store: false, max_output_tokens: 4096 }
+      ? { model, instructions: instruction, input: messages, store: false, max_output_tokens: outputLimit ?? 4096 }
       : format === "claude"
-        ? { model, system: instruction, messages, max_tokens: 4096 }
-        : { model, messages: [{ role: "system", content: instruction }, ...messages], stream: false });
+        ? { model, system: instruction, messages, max_tokens: outputLimit ?? 4096 }
+        : { model, messages: [{ role: "system", content: instruction }, ...messages], stream: false,
+          ...(outputLimit ? format === "ollama" ? { options: { num_predict: outputLimit } } : { max_tokens: outputLimit } : {}) });
     const response = await requestAI(host, config, { url, format }, signal, body);
     try {
       const data = JSON.parse(response);

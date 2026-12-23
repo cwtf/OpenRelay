@@ -153,3 +153,19 @@
   .ai-intro { margin-top: 4px; }
   .ai-log { padding-block: 4px; }
 }
+
+.ai-research { margin: 10px 0; overflow-wrap: anywhere; font-size: calc(13px * var(--ts)); }
+.ai-research summary { cursor: pointer; color: var(--primary); padding: 8px 0; }
+.ai-research ol { padding-left: 22px; }
+.ai-research li { margin-bottom: 5px; }
+.ai-research small { display: block; margin: 5px 0 10px; }
+.ai-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ai-fields input {
+  width: 100%; padding: 7px; margin-top: 4px; background: var(--surface-2);
+  border: 1px solid var(--outline); border-radius: 8px;
+}
+.ai-run { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--outline); padding-top: 8px; }
+.ai-runs { max-height: 120px; overflow: auto; }
+.ai-run span { flex: 1; min-width: 0; }
+.ai-run button { flex: none; }
+.ai-log .ai-line { overflow-wrap: anywhere; }

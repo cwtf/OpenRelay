@@ -14,6 +14,7 @@ const context = await chromium.launchPersistentContext(profile, {
   viewport: { width: 1000, height: 780 },
 });
 const calls = [];
+let reviews = 0;
 const errors = [];
 const post = {
   id: "abc123", name: "t3_abc123", title: "A battery question", author: "test_op", subreddit: "test",
@@ -42,7 +43,12 @@ try {
         return route.fulfill({ json: { data: [{ id: "fixture-chat" }] } });
       }
       calls.push({ url, headers: await request.allHeaders(), body: request.postDataJSON() });
-      const text = calls.at(-1).body.instructions?.startsWith("Translate the supplied")
+      const system = calls.at(-1).body.instructions;
+      const text = system.startsWith("Find relevant") ? '{"actions":[{"tool":"search","query":"overnight battery"}]}' :
+        system.startsWith("Independently") ? '{"actions":[{"tool":"read","index":0}]}' :
+        system.includes("Audit each claim") ? ++reviews === 1 ? "{}" : JSON.stringify({ findings: [
+          { claim: "A reader tried LTE.", label: 3, quote: "tried LTE overnight" },
+        ] }) : system.startsWith("Translate the supplied")
         ? JSON.stringify({ language: "en", title: "Une question de batterie",
           body: JSON.parse(calls.at(-1).body.input[0].content).title ? "Ma batterie se vide la nuit." : "J’ai essayé la LTE." })
         : calls.length === 1 ? "One person tried LTE [2]." :
@@ -53,7 +59,7 @@ try {
     if (url.pathname.endsWith(".json")) {
       if (url.pathname === "/search.json") {
         queries.push(url.searchParams.get("q"));
-        return route.fulfill({ json: related });
+        return route.fulfill({ json: queries.length === 1 ? related : posts });
       }
       if (url.pathname.includes("/comments/alt456")) return route.fulfill({ json: [related, listing([])] });
       const json = url.pathname.includes("/comments/") ? [posts, comments] :
@@ -157,6 +163,30 @@ try {
   await app.getByText("My battery did not improve.", { exact: true }).first().waitFor();
   await fab.click();
   await app.getByText("There was a conflicting report [3].").waitFor();
+  await app.getByLabel("Chat context").selectOption("deep");
+  await app.getByText(/Research settings/).click();
+  await app.getByLabel("Tool rounds").fill("2");
+  await app.getByLabel("Save sessions on this device").check();
+  await input.fill("Compare both reports");
+  await button("Send message").click();
+  await app.getByText(/Review found no verifiable quotes/).waitFor();
+  await app.waitForFunction(async () => Object.entries(await chrome.storage.local.get(null))
+    .some(([key, run]) => key.startsWith("openrelay:research-v1:") && run.state?.phase === "Reviewer"));
+  await app.evaluate(() => location.reload());
+  await fab.waitFor();
+  await fab.click();
+  await app.getByLabel("Chat context").selectOption("deep");
+  await app.locator(".ai-run").getByText("Resume").click();
+  await button("Send message").click();
+  await app.getByText("A reader tried LTE. [3]").waitFor();
+  assert.equal(reviews, 2);
+  assert.deepEqual(queries, ["LTE battery", "overnight battery"]);
+  await button("New chat").click();
+  await app.getByLabel("Chat context").selectOption("deep");
+  await app.locator(".ai-run").getByText("View").click();
+  await app.getByText("A reader tried LTE. [3]").waitFor();
+  await app.locator(".ai-run").getByText("Delete").click();
+  assert.equal(await app.locator(".ai-run").count(), 0);
   await button("API settings").click();
   await button("Disconnect and forget key").click();
   await app.getByText("Set up AI chat").waitFor();

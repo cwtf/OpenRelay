@@ -116,10 +116,23 @@ Choose what to share before sending.
 - **Chat only** sends your question and up to five recent exchanges. These can include discussion details from earlier answers.
 - **This thread** adds the open post and a limited sample of loaded replies, including collapsed replies. No extra comments are fetched.
 - **Investigate** searches the current site using the terms you enter. The provider sees up to 12 result titles and can choose up to three discussions. A second request compares excerpts from those discussions and the open thread. The model cannot vote, reply, send messages or supply destinations to fetch.
+- **Deep research** lets the model generate follow-up searches on the current site. Search terms can reflect your question or discussion text. Your provider receives the question, result titles, excerpts from the open and selected discussions, and intermediate research notes. Each new investigation starts without previous chat turns. Avoid sensitive details. Multiple provider calls may incur charges.
 
 Tap a citation to check the original post or reply. The model can miss evidence or cite the wrong source. **Stop** discards the result and prevents further steps. A request already sent may still incur charges.
 
-Chat is optional. Reading works without it. Messages stay in memory until you clear the chat, change connection or reload the reader. The provider may keep its own records. Keys and chat are excluded from OpenRelay sync. The extension keeps credentials in local extension storage, Android in private app storage, and desktop uses the operating system's encryption when available. Disconnecting removes the saved credentials. Browser host grants can be managed separately in the browser.
+Chat is optional. Reading works without it. Apart from research sessions you choose to save, messages stay in memory until you clear the chat, change connection or reload the reader. The provider may keep its own records. Keys, chat and research sessions are excluded from OpenRelay sync. The extension keeps credentials in local extension storage, Android in private app storage, and desktop uses the operating system's encryption when available. Disconnecting removes the saved credentials. Browser host grants can be managed separately in the browser.
+
+### Deep research
+
+Choose **Deep research** in the chat context menu and ask a self-contained question. The scout looks for relevant evidence. The skeptic can run additional searches and read other discussions to check for conflicting reports. The chat model drafts the answer. The reviewer checks it against the excerpts. OpenRelay keeps findings with a matching source number and exact quote. Check the source yourself to see whether the quote supports the interpretation.
+
+**Research activity** shows the model roles, searches, reads, failures and estimated token reservations. The model requests tools through JSON. Only plain search terms and indices into the site's results are accepted. Each round can run up to three actions in parallel, with at most five search attempts and nine discussion read attempts across a session. Each search contributes up to 12 candidates. OpenRelay samples up to eight replies per discussion, favoring words from the question and replies from the original poster. Linked sites and unloaded reply branches are outside the search.
+
+**Research settings** defaults to five tool rounds, 180 seconds per run and 60,000 estimated tokens across the session. Drafting and review are separate calls within the time and token budgets. You can enter model IDs on the same provider for scouting and for skepticism and review. Empty fields use the chat model. Models must follow JSON instructions. Transient provider failures get one retry.
+
+To set an estimated dollar cap, enter the highest price per million tokens across your chosen models and a cap in USD. Zero disables the cap. OpenRelay estimates input at three UTF-8 bytes per token plus overhead and reserves the full requested output before each attempt. This is an estimate, not a billing guarantee. Requests already sent may still finish after you press **Stop**.
+
+**Save sessions on this device** is off by default. Turn it on before sending to keep checkpoints, including questions, searches, excerpts, notes, drafts and results, in local reader storage. They remain after clearing chat or disconnecting. Use the same site, account and provider endpoint to **View**, **Resume** or **Delete** a session. Resume restores its settings and evidence. Adjust limits if needed and send to continue. Editing the question starts a new investigation. Unsaved interrupted work is available to resume until you start another request, clear chat, change connection or reload.
 
 ### Translate posts and comments
 

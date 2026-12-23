@@ -12,7 +12,9 @@ import {
 import { fetchPostToSave, fetchSearch, site } from "../lib/api";
 import { chatLayout, clamp, type ChatPosition } from "../lib/chatLayout";
 import { useWindowSize } from "../lib/panes";
-import { readJson, writeJson } from "../lib/storage";
+import { readJson, removeKey, storedKeys, writeJson } from "../lib/storage";
+import { defaults, runResearch, startResearch } from "../lib/research";
+import { ResearchControls, Trace, type Run } from "./ResearchControls";
 import { Icon } from "./Icon";
 import "../styles/ai.css";
 import { translationConnection } from "./Translation";
@@ -181,7 +183,14 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
   const [pending, setPending] = useState("");
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
-  const [scope, setScope] = useState<"thread" | "chat" | "search">("thread");
+  const [scope, setScope] = useState<"thread" | "chat" | "search" | "deep">("thread");
+  const [limits, setLimits] = useState(defaults);
+  const [active, setActive] = useState<Run>();
+  const [resume, setResume] = useState<Run>();
+  const archive = "research-v1:" + JSON.stringify([site.baseUrl, nav.session.username, config?.provider, config?.base]) + ":";
+  const savedRuns = () => storedKeys().filter(key => key.startsWith(archive))
+    .map(key => readJson<Run | null>(key, null)).filter((run): run is Run => !!run?.state)
+    .sort((a, b) => b.updated - a.updated);
   const [search, setSearch] = useState("");
   const job = useRef<AbortController | null>(null);
   const panel = useRef<HTMLDialogElement>(null);
@@ -211,6 +220,8 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
   const reset = () => {
     stop();
     setTurns([]);
+    setActive(undefined);
+    setResume(undefined);
     setSearch("");
     setQuestion("");
     setError("");
@@ -228,8 +239,9 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
     return () => { ignore = true; };
   }, [open]);
   useEffect(() => () => job.current?.abort(), []);
-  useEffect(() => { reset(); translationConnection(config ?? null); }, [config]);
+  useEffect(() => { reset(); setLimits(defaults); translationConnection(config ?? null); }, [config, archive]);
   useEffect(() => {
+    setResume(undefined);
     setScope("thread");
     setSearch("");
     setError("");
@@ -268,11 +280,11 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
     setPosition({ x: clamp((start.left + x - 10) / layout.dx), y: clamp((start.top + y - 10) / layout.dy) });
   }
 
-  async function send(text: string) {
+  async function send(text: string, previous?: Run) {
     const value = text.trim();
     if (!config || job.current || !value) return;
     const current = mode === "chat" ? null : thread.current;
-    if (postId && mode !== "chat" && !current) {
+    if (!previous && postId && mode !== "chat" && !current) {
       setError("Wait for the discussion to load, or select Chat only.");
       return;
     }
@@ -282,6 +294,8 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
     }
     const controller = new AbortController();
     job.current = controller;
+    setActive(undefined);
+    setResume(undefined);
     setError("");
     setPending(value);
     setQuestion("");
@@ -294,17 +308,37 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
         setConfig(saved);
         return;
       }
-      const turn = await askAI(completion(host, config, controller.signal), value, turns, current,
+      const lookup = async (q: string) => (await fetchSearch("Home", q, "relevance")).posts;
+      const investigate = () => {
+        const run = { id: previous?.id ?? crypto.randomUUID(), limits, updated: Date.now(),
+          state: previous ? structuredClone(previous.state) : startResearch(value, current) };
+        const checkpoint = () => {
+          if (controller.signal.aborted) return;
+          setActive({ ...run, state: structuredClone(run.state) });
+          setProgress(run.state.trace.at(-1) ?? "Starting research…");
+          if (limits.save) writeJson(archive + run.id, run);
+        };
+        checkpoint();
+        return runResearch(run.state, limits, {
+          model: (model, signal, output) => completion(host, { ...config, model: model || config.model }, signal, output),
+          search: lookup, read: id => fetchPostToSave(id, "top", 80), checkpoint,
+        }, controller.signal);
+      };
+      const turn = mode === "deep" ? await investigate() : await askAI(completion(host, config, controller.signal), value, turns, current,
         mode === "search" ? {
           query: search.trim(),
-          search: async q => (await fetchSearch("Home", q, "relevance")).posts,
+          search: lookup,
           read: id => fetchPostToSave(id, "top", 30),
           progress: setProgress,
         } : null, controller.signal);
-      if (!controller.signal.aborted) setTurns(old => [...old.slice(-49), turn]);
+      if (!controller.signal.aborted) {
+        setActive(undefined);
+        setTurns(old => [...old.slice(-49), turn]);
+      }
     } catch (err) {
       if (!controller.signal.aborted) {
-        setError(err instanceof Error ? err.message : "The request failed.");
+        setError(err instanceof Error && err.name === "TimeoutError" ? "Research timed out. Resume to continue." :
+          err instanceof Error ? err.message : "The request failed.");
         setQuestion(draft => draft || value);
       }
     } finally {
@@ -374,6 +408,7 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
             {turns.map((turn, i) => <div key={i}>
               <p className="ai-question">{turn.question}</p>
               <p className="ai-answer">{turn.answer}</p>
+              {turn.trace && <Trace entries={turn.trace} />}
               {turn.sources.map(source => <button key={source.number} className="ai-source" onClick={() => cite(source)}>
                 <Icon name="link" size={16} />
                 <span>[{source.number}] {source.author} · {source.comment ? "View comment" : "View post"}
@@ -381,30 +416,51 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
                 </span>
               </button>)}
             </div>)}
+            {mode === "deep" && !pending && <ResearchControls limits={limits} change={setLimits}
+              runs={active && !active.limits.save ? [active, ...savedRuns().filter(r => r.id !== active.id)] : savedRuns()}
+              open={run => {
+                if (run.state.result) setTurns(old => [...old.slice(-49), run.state.result!]);
+                else { setResume(run); setLimits(run.limits); setQuestion(run.state.question); setError(""); }
+              }}
+              forget={run => {
+                removeKey(archive + run.id);
+                if (active?.id === run.id) setActive(undefined);
+                if (resume?.id === run.id) setResume(undefined);
+                setLimits({ ...limits });
+              }} />}
+            {active && (pending || mode === "deep") && <>
+              <small>~{active.state.tokens} tokens reserved
+                {active.state.cost > 0 && " · ~$" + active.state.cost.toFixed(4)}</small>
+              <Trace entries={active.state.trace} />
+            </>}
             {pending && <><p className="ai-question">{pending}</p><div className="ai-line"><span className="spinner" />{progress}
               <button className="ai-link" onClick={() => { setQuestion(old => old || pending); stop(); }}>Stop</button></div></>}
             {error && <div className="ai-error" role="alert">{error}</div>}
           </div>
-          <form className="ai-compose" onSubmit={e => { e.preventDefault(); void send(question); }}>
+          <form className="ai-compose" onSubmit={e => { e.preventDefault(); void send(question, resume); }}>
+            {resume && <small>Resuming saved evidence. Adjust limits above and send to continue.</small>}
             {mode === "search" && <input type="search" aria-label="Search terms" maxLength={180} placeholder={"Search " + site.name + " for…"}
               value={search} onChange={e => setSearch(e.target.value)} />}
             <textarea aria-label="Chat message" placeholder={mode === "thread" ? "Ask about this thread…" : "Ask a question…"}
-              rows={2} maxLength={4000} value={question} onChange={e => setQuestion(e.target.value)}
+              rows={2} maxLength={4000} value={question} onChange={e => { setResume(undefined); setQuestion(e.target.value); }}
               onKeyDown={e => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault(); void send(question);
+                  e.preventDefault(); void send(question, resume);
                 }
               }} />
             <div className="ai-line">
               <select aria-label="Chat context" value={mode} disabled={!!pending}
-                onChange={e => { setScope(e.target.value as typeof scope); setError(""); }}>
+                onChange={e => { setResume(undefined); setScope(e.target.value as typeof scope); setError(""); }}>
                 {postId && <option value="thread">This thread</option>}
                 <option value="chat">Chat only</option>
                 {!offlineMode && <option value="search">Investigate</option>}
+                {!offlineMode && <option value="deep">Deep research</option>}
               </select>
               <button className="ai-send" disabled={!question.trim() || !!pending} aria-label="Send message"><Icon name="up" size={20} /></button>
             </div>
-            <small>{mode === "search" ? "Searches " + site.name + ". Shares result titles and up to 3 related threads" + (postId ? " plus this thread" : "") + " with " + config.provider + "." :
+            <small>{mode === "deep" ? "AI sends its own searches to " + site.name + ". Shares titles and discussion excerpts" +
+              (postId && !resume ? " including this thread" : "") + " with " + config.provider + " over multiple calls." :
+              mode === "search" ? "Searches " + site.name + ". Shares result titles and up to 3 related threads" + (postId ? " plus this thread" : "") + " with " + config.provider + "." :
               mode === "thread" ? "Shares post and loaded replies with " + config.provider + "." : "Sends recent chat to " + config.provider + "."}</small>
           </form>
         </>}
