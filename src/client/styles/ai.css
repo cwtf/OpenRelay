@@ -171,3 +171,67 @@
 .ai-log .ai-line { overflow-wrap: anywhere; }
 .ai-sharing { display: flex; align-items: center; gap: 6px; font-size: calc(13px * var(--ts)); margin-bottom: 6px; }
 .ai-compose .ai-sharing input { width: auto; flex: none; }
+
+/* Keep AI Assist visible while the Markdown toolbar scrolls on narrow screens. */
+.reply-tools, .assist-row, .assist-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.reply-tools .format-bar { flex: 1; min-width: 0; margin-right: 0; }
+.post-body-tools { align-items: center; flex-wrap: wrap; }
+.app:has(.screen:not(.is-covered) .writing-assist) > .ai-button[aria-expanded="false"] { display: none; }
+.btn.assist-toggle { margin-left: auto; padding: 0 13px; height: 36px; font-size: 13px; }
+.writing-assist {
+  container-type: inline-size;
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  background: color-mix(in srgb, var(--primary-soft) 45%, var(--surface));
+  border-radius: 15px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.assist-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.assist-choices button {
+  text-align: center;
+  padding: 5px 12px;
+  min-height: 34px;
+  border: 1px solid var(--outline);
+  border-radius: 18px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.assist-choices button:hover:not(:disabled) { background: var(--hover); }
+.assist-choices button[aria-pressed='true'] {
+  background: var(--primary-soft);
+  color: var(--on-primary-soft);
+  border-color: var(--primary);
+}
+.assist-choices button:disabled { opacity: .5; cursor: default; }
+.assist-hint { color: var(--text-2); font-size: 13px; line-height: 1.45; }
+.assist-label { color: var(--primary); font-size: 13px; font-weight: 600; }
+.assist-result { white-space: pre-wrap; font-size: 15px; margin-top: -6px; max-height: 30vh; overflow: auto; }
+.assist-row { flex-wrap: wrap; justify-content: space-between; }
+.assist-row .btn { font-size: 13px; padding: 0 14px; height: 36px; gap: 5px; }
+.assist-row .btn.is-text { padding: 0 6px; }
+.assist-row .btn:first-child { margin-right: auto; color: var(--text-2); }
+.assist-row select {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--outline);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 8px;
+}
+@container (max-width: 510px) {
+  .assist-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .assist-choices button { padding-inline: 2px; }
+}
+@container (max-width: 325px) {
+  .assist-row .icon { display: none; }
+  .assist-row .btn { padding-inline: 10px; }
+}

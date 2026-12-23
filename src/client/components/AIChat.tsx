@@ -24,7 +24,7 @@ import { defaults, runResearch, startResearch } from "../lib/research";
 import { ResearchControls, Trace, type Run } from "./ResearchControls";
 import { Icon } from "./Icon";
 import "../styles/ai.css";
-import { translationConnection } from "./Translation";
+import { setAIConnection } from "./Translation";
 
 const host = readerHost();
 const secrets = host.cloud?.secrets;
@@ -252,7 +252,7 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
     return () => { ignore = true; };
   }, [open]);
   useEffect(() => () => job.current?.abort(), []);
-  useEffect(() => { reset(); setLimits(defaults); translationConnection(config ?? null); }, [config, archive]);
+  useEffect(() => { reset(); setLimits(defaults); setAIConnection(config ?? null); }, [config, archive]);
   useEffect(() => {
     setResume(undefined);
     setSharePage(false);

@@ -40,6 +40,7 @@ import { PostCard } from "../components/PostCard";
 import { FlairChip } from "../components/PostParts";
 import { PostImageGrid, usePostImages } from "../components/PostImages";
 import { ReplySheet } from "../components/ReplySheet";
+import { useWritingAssist } from "../components/WritingAssist";
 import {
   ActionStrip,
   BottomBar,
@@ -1186,6 +1187,10 @@ export const SubmitScreen = ({
   });
   const [sending, setSending] = useState(false);
   const [bodyUploading, setBodyUploading] = useState(false);
+  const assist = useWritingAssist({
+    kind: "post", context: title, text: body, setText: setBody, maxLength: BODY_MAX,
+    enabled: kind === "self", disabled: bodyUploading || sending,
+  });
   const bodyField = useRef<HTMLTextAreaElement>(null);
   const bodyPicker = useRef<HTMLInputElement>(null);
   const latestBody = useRef(body);
@@ -1230,7 +1235,7 @@ export const SubmitScreen = ({
   const ready =
     site.validCommunityName(community) &&
     title.trim().length > 0 &&
-    (kind === "self" ? !bodyUploading : kind === "link" ? validUrl : imagesReady);
+    (kind === "self" ? !bodyUploading && !assist.active : kind === "link" ? validUrl : imagesReady);
 
   const showRules = () =>
     nav.openSheet((onClosed) => <RulesSheet sub={community} onClosed={onClosed} />);
@@ -1387,30 +1392,34 @@ export const SubmitScreen = ({
                 max={BODY_MAX}
                 inputRef={bodyField}
               />
-              {canImages ? (
+              {canImages || assist.toggle ? (
                 <div className="post-body-tools">
-                  <button
-                    type="button"
-                    className="btn is-text"
-                    disabled={bodyUploading}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => bodyPicker.current?.click()}
-                  >
-                    <Icon name="image" />
-                    {bodyUploading ? "Uploading…" : "Add image or GIF"}
-                  </button>
-                  <input
-                    ref={bodyPicker}
-                    type="file"
-                    accept={IMAGE_TYPES.join(",")}
-                    hidden
-                    onChange={(event) => {
-                      attachToBody(event.target.files?.[0]);
-                      event.target.value = "";
-                    }}
-                  />
+                  {canImages && <>
+                    <button
+                      type="button"
+                      className="btn is-text"
+                      disabled={bodyUploading}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => bodyPicker.current?.click()}
+                    >
+                      <Icon name="image" />
+                      {bodyUploading ? "Uploading…" : "Add image or GIF"}
+                    </button>
+                    <input
+                      ref={bodyPicker}
+                      type="file"
+                      accept={IMAGE_TYPES.join(",")}
+                      hidden
+                      onChange={(event) => {
+                        attachToBody(event.target.files?.[0]);
+                        event.target.value = "";
+                      }}
+                    />
+                  </>}
+                  {assist.toggle}
                 </div>
               ) : null}
+              {assist.panel}
             </>
           ) : kind === "link" ? (
             <Field icon="link" label="Url" type="url" value={url} onChange={setUrl} />

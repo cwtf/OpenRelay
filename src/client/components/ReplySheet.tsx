@@ -33,6 +33,7 @@ import { forgetSaved, useSavedMedia } from "../lib/savedMediaStore";
 import { readJson, writeJson } from "../lib/storage";
 import { Icon, type IconName } from "./Icon";
 import { Sheet } from "./Sheet";
+import { useWritingAssist } from "./WritingAssist";
 
 const DRAFTS = "reply-drafts";
 const MAX_LENGTH = 10000;
@@ -141,6 +142,11 @@ export const ReplySheet = ({
   const saved = useSavedMedia();
   const [showSaved, setShowSaved] = useState(false);
   const message = parentId.startsWith("t4_") && !editing;
+  const assist = useWritingAssist({
+    kind: editing?.id.startsWith("t3_") ? "post" : "reply",
+    context: editing ? "" : quote, text, setText, maxLength: MAX_LENGTH,
+    enabled: !message && !preview, disabled: uploading || sending,
+  });
   const allowed = useCommentMedia(message ? undefined : community);
   const canAttach = site.features.images[message ? "messages" : "comments"];
   // Uploading (the picker and pasting) is off in a community that takes
@@ -287,7 +293,7 @@ export const ReplySheet = ({
   };
 
   const send = (close: () => void) => {
-    if (!text.trim() || sending || uploading) return;
+    if (!text.trim() || sending || uploading || assist.active) return;
     setSending(true);
     const fallback = withLinks(text, links);
     runAction(editing ? "edit" : "comment", {
@@ -437,62 +443,66 @@ export const ReplySheet = ({
                 )}
               </div>
             ) : null}
-            <div className="format-bar" role="toolbar" aria-label="Formatting">
-              {FORMATS.map((option) => (
-                <button
-                  key={option.kind}
-                  type="button"
-                  className="icon-btn"
-                  aria-label={option.label}
-                  title={option.label}
-                  disabled={preview}
-                  // Keep the textarea's selection when pressing a format button.
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => format(option.kind)}
-                >
-                  <Icon name={option.icon} size={20} />
-                </button>
-              ))}
-              {canAttach && offered.length ? (
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Saved GIFs and images"
-                  title="Saved GIFs and images"
-                  aria-pressed={showSaved}
-                  disabled={preview}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => setShowSaved((value) => !value)}
-                >
-                  <Icon name={showSaved ? "starFilled" : "star"} size={20} />
-                </button>
-              ) : null}
-              {canUpload ? (
-                <>
+            <div className="reply-tools">
+              <div className="format-bar" role="toolbar" aria-label="Formatting">
+                {FORMATS.map((option) => (
+                  <button
+                    key={option.kind}
+                    type="button"
+                    className="icon-btn"
+                    aria-label={option.label}
+                    title={option.label}
+                    disabled={preview}
+                    // Keep the textarea's selection when pressing a format button.
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => format(option.kind)}
+                  >
+                    <Icon name={option.icon} size={20} />
+                  </button>
+                ))}
+                {canAttach && offered.length ? (
                   <button
                     type="button"
                     className="icon-btn"
-                    aria-label="Add image or GIF"
-                    title="Add image or GIF"
-                    disabled={preview || uploading}
+                    aria-label="Saved GIFs and images"
+                    title="Saved GIFs and images"
+                    aria-pressed={showSaved}
+                    disabled={preview}
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => picker.current?.click()}
+                    onClick={() => setShowSaved((value) => !value)}
                   >
-                    <Icon name="image" size={20} />
+                    <Icon name={showSaved ? "starFilled" : "star"} size={20} />
                   </button>
-                  <input
-                    ref={picker}
-                    type="file"
-                    accept={IMAGE_TYPES.join(",")}
-                    hidden
-                    onChange={(event) => {
-                      attach(event.target.files?.[0]);
-                      event.target.value = "";
-                    }}
-                  />
-                </>
-              ) : null}
+                ) : null}
+                {canUpload ? (
+                  <>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label="Add image or GIF"
+                      title="Add image or GIF"
+                      disabled={preview || uploading}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => picker.current?.click()}
+                    >
+                      <Icon name="image" size={20} />
+                    </button>
+                    <input
+                      ref={picker}
+                      type="file"
+                      accept={IMAGE_TYPES.join(",")}
+                      hidden
+                      onChange={(event) => {
+                        attach(event.target.files?.[0]);
+                        event.target.value = "";
+                      }}
+                    />
+                  </>
+                ) : null}
+              </div>
+              {assist.toggle}
             </div>
+            {assist.panel}
             <div className="row-actions">
               <button
                 type="button"
@@ -516,7 +526,7 @@ export const ReplySheet = ({
               <button
                 type="button"
                 className="btn"
-                disabled={!text.trim() || sending || uploading}
+                disabled={!text.trim() || sending || uploading || assist.active}
                 onClick={() => send(close)}
               >
                 <Icon name="send" />

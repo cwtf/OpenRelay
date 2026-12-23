@@ -30,23 +30,34 @@ function subscribe(fn: () => void) {
 const notify = () => listeners.forEach(fn => fn());
 const cache = new Map<string, Translation>();
 let connection = "";
+let providerName = "";
 function identity(config: AIConfig | null) {
   return config ? JSON.stringify([config.provider, config.base, config.model]) : "";
 }
-export function translationConnection(config: AIConfig | null) {
+export function setAIConnection(config: AIConfig | null) {
   connection = identity(config);
+  providerName = config?.provider ?? "";
   cache.clear();
   notify();
 }
 
+// Recheck the saved destination before sharing any text. Another tab may have changed it.
+export async function connectedCompletion(provider: string, signal: AbortSignal) {
+  const config = savedConfig(await host.cloud!.secrets!.get("ai"));
+  signal.throwIfAborted();
+  if (!config || identity(config) !== provider || provider !== connection)
+    throw new Error("AI settings changed. Reopen AI chat.");
+  return completion(host, config, signal);
+}
+
 export function useTranslationSettings() {
   const prefs = useSyncExternalStore(subscribe, preferences);
-  const enabled = useSyncExternalStore(subscribe, () => !!connection);
+  const provider = useSyncExternalStore(subscribe, () => connection);
   function update(changes: Partial<typeof defaults>) {
     writeJson("translation", { ...prefs, ...changes });
     notify();
   }
-  return enabled ? { prefs, update, languageOptions } : null;
+  return provider ? { prefs, update, languageOptions, provider, providerName } : null;
 }
 
 export function useTranslation(body: string, title = "") {
@@ -92,10 +103,8 @@ export function useTranslation(body: string, title = "") {
     job.current = controller;
     setState({ key, busy: true });
     try {
-      const config = savedConfig(await host.cloud!.secrets!.get("ai"));
-      controller.signal.throwIfAborted();
-      if (!config || identity(config) !== provider) throw new Error("AI settings changed. Reopen AI chat.");
-      const value = await translate(completion(host, config, controller.signal), target, title, decodeEntities(body));
+      const complete = await connectedCompletion(provider, controller.signal);
+      const value = await translate(complete, target, title, decodeEntities(body));
       if (controller.signal.aborted || provider !== connection) return;
       if (cache.size >= 100) cache.delete(cache.keys().next().value!);
       cache.set(key, value);

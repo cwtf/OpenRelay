@@ -125,6 +125,14 @@ Tap a citation to check the original post or reply. The model can miss evidence 
 
 Chat is optional. Reading works without it. Apart from research sessions you choose to save, messages stay in memory until you clear the chat, change connection or reload the reader. The provider may keep its own records. Keys, chat and research sessions are excluded from OpenRelay sync. The extension keeps credentials in local extension storage, Android in private app storage, and desktop uses the operating system's encryption when available. Disconnecting removes the saved credentials. Browser host grants can be managed separately in the browser.
 
+### AI Assist
+
+After setting up AI chat, tap **AI Assist** beside the formatting tools in a comment or below the body of a new text post. Use **Rewrite**, **Shorten** or **Proofread** on your text. For **Tone** or **Translate**, choose a tone or language and tap **Generate**. **Draft** can start from a few notes in the editor, the post title or the excerpt you’re replying to.
+
+Opening the panel sends nothing. Generating a suggestion sends your draft, including any Markdown links and image references, to the configured AI provider. **Draft** also sends the quoted excerpt or post title. Chat history, other comments and attachment files are excluded. AI Assist is unavailable in private messages.
+
+Review the suggestion, then **Apply**, **Regenerate** or **Discard** it. You can **Undo** an applied suggestion until you edit the text again. **Stop** cancels a pending suggestion, though your provider may still charge for the request. Only **Send** or **Post** publishes your text.
+
 ### Deep research
 
 Choose **Deep research** in the chat context menu and ask a self-contained question. The scout looks for relevant evidence. The skeptic can run additional searches and read other discussions to check for conflicting reports. The chat model drafts the answer. The reviewer checks it against the excerpts. OpenRelay keeps findings with a matching source number and exact quote. Check the source yourself to see whether the quote supports the interpretation.

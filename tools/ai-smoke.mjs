@@ -14,6 +14,8 @@ const context = await chromium.launchPersistentContext(profile, {
   viewport: { width: 1000, height: 780 }, locale: "en-US",
 });
 const calls = [];
+const writes = [];
+const heldSuggestion = Promise.withResolvers();
 let reviews = 0;
 const errors = [];
 const post = {
@@ -46,6 +48,8 @@ try {
       }
       calls.push({ url, headers: await request.allHeaders(), body: request.postDataJSON() });
       const system = calls.at(-1).body.instructions;
+      if (system.includes("Correct spelling, grammar")) return route.fulfill({ status: 429 });
+      if (system.includes("Make the draft more concise")) await heldSuggestion.promise;
       if (calls.at(-1).body.input[0].content.includes("Research u/test_op")) {
         const text = system.startsWith("Find relevant") ? JSON.stringify({ actions: [
           { tool: "get_user_profile", user: "test_op" }, { tool: "get_user_overview", user: "test_op" },
@@ -55,7 +59,8 @@ try {
         ] }) : system.startsWith("Independently") ? '{"actions":[{"tool":"finish"}]}' : "Batteries [1]";
         return route.fulfill({ json: { output: [{ content: [{ type: "output_text", text }] }] } });
       }
-      const text = system.startsWith("Summarize only") ? "Battery overview [1]" :
+      const text = system.startsWith("You are OpenRelay’s writing assistant") ? "Have you tried switching to LTE overnight?" :
+        system.startsWith("Summarize only") ? "Battery overview [1]" :
         system.startsWith("Find relevant") ? '{"actions":[{"tool":"search","query":"overnight battery"}]}' :
         system.startsWith("Independently") ? '{"actions":[{"tool":"read","index":0}]}' :
         system.includes("Audit each claim") ? ++reviews === 1 ? "{}" : JSON.stringify({ findings: [
@@ -71,6 +76,7 @@ try {
         calls.length === 2 ? "[0]" : "There was a conflicting report [3].";
       return route.fulfill({ json: { output: [{ content: [{ type: "output_text", text }] }] } });
     }
+    if (url.host === "www.reddit.com" && request.method() === "POST") writes.push(url.pathname);
     if (url.host !== "www.reddit.com" || request.method() !== "GET") return route.abort();
     if (url.pathname.endsWith(".json")) {
       if (url.pathname === "/user/test_op/about.json") return route.fulfill({ json: { data: {
@@ -83,7 +89,7 @@ try {
       }
       if (url.pathname.includes("/comments/alt456")) return route.fulfill({ json: [related, listing([])] });
       const json = url.pathname.includes("/comments/") ? [posts, comments] :
-        url.pathname.includes("/api/me") ? { data: {} } : posts;
+        url.pathname.includes("/api/me") ? { data: { name: "fixture_user", id: "u1", modhash: "fixturemodhash1" } } : posts;
       return route.fulfill({ json });
     }
     return route.fulfill({ contentType: "text/html", body: '<!doctype html><title>Test</title><shreddit-post id="t3_abc123" post-title="A battery question" author="test_op" subreddit-name="test" permalink="/r/test/comments/abc123/battery/"></shreddit-post>' });
@@ -210,6 +216,47 @@ try {
   await comment.getByText("J’ai essayé la LTE.").waitFor();
   assert.equal(calls.length, 5);
   await page.screenshot({ path: resolve(out, "ai-translation.png") });
+  await comment.getByRole("button", { name: "Comment actions" }).click();
+  await app.locator(".sheet-item", { hasText: "Reply" }).click();
+  const reply = app.getByRole("textbox", { name: "Reply" });
+  await reply.fill("try LTE at night?");
+  await button("AI Assist").click();
+  assert.equal(calls.length, 5);
+  await button("Rewrite").click();
+  await button("Apply").waitFor();
+  assert.deepEqual(JSON.parse(calls.at(-1).body.input[0].content), { draft: "try LTE at night?" });
+  assert.equal(await reply.inputValue(), "try LTE at night?");
+  assert.equal(await button("Send").isDisabled(), true);
+  await reply.press("Control+Enter");
+  await page.screenshot({ path: resolve(out, "ai-reply.png") });
+  await button("Regenerate").click();
+  await button("Apply").click();
+  assert.equal(await reply.inputValue(), "Have you tried switching to LTE overnight?");
+  await button("Undo").click();
+  assert.equal(await reply.inputValue(), "try LTE at night?");
+  await button("AI Assist").click();
+  await button("Proofread").click();
+  await app.getByText(/Rate or usage limit/).waitFor();
+  assert.equal(await reply.inputValue(), "try LTE at night?");
+  const waiting = page.waitForRequest(req => req.postData()?.includes("Make the draft more concise"));
+  await button("Shorten").click();
+  await waiting;
+  await button("Stop").click();
+  heldSuggestion.resolve();
+  assert.equal(await reply.inputValue(), "try LTE at night?");
+  await button("Tone").click();
+  await app.getByLabel("Writing tone").selectOption("Casual");
+  await button("Generate").click();
+  await button("Apply").waitFor();
+  assert.match(calls.at(-1).body.instructions, /Change the tone to Casual/);
+  await reply.fill("");
+  await button("AI Assist").click();
+  await button("Draft").click();
+  await button("Discard").click();
+  assert.equal(await reply.inputValue(), "");
+  assert.equal(JSON.parse(calls.at(-1).body.input[0].content).quotedText, "I tried LTE overnight.");
+  await button("Cancel").click();
+  await app.locator(".sheet").waitFor({ state: "detached" });
   await fab.click();
   await answer.getByRole("button", { name: /\[3\] View post/ }).click();
   await app.getByText("My battery did not improve.", { exact: true }).first().waitFor();
@@ -277,8 +324,35 @@ try {
       await feed.locator(".ai-answer").getByRole("button", { name: /\[1\] View profile/ }).click();
       await feed.locator(".profile-name").getByText("test_op").waitFor();
     }
+    if (name === "Home") {
+      const click = name => feed.getByRole("button", { name, exact: true }).click();
+      await click("Minimize AI chat");
+      await click("Open menu");
+      await feed.locator(".drawer-item", { hasText: "New Post" }).click();
+      const editor = feed.locator(".compose-form");
+      await editor.getByLabel("Title").fill("Overnight battery drain");
+      await click("AI Assist");
+      await click("Draft");
+      await feed.locator(".assist-result").waitFor();
+      assert.equal(await feed.locator(".ai-button").isVisible(), false);
+      assert.deepEqual(JSON.parse(calls.at(-1).body.input[0].content), { draft: "", title: "Overnight battery drain" });
+      await feedTab.screenshot({ path: resolve(out, "ai-post.png") });
+      await click("Apply");
+      const body = editor.getByLabel("Text (optional)");
+      assert.equal(await body.inputValue(), "Have you tried switching to LTE overnight?");
+      await click("AI Assist");
+      await click("Translate");
+      assert.equal(await feed.getByLabel("Target language").inputValue(), "fr");
+      await click("Generate");
+      await feed.locator(".assist-result").waitFor();
+      assert.match(calls.at(-1).body.instructions, /Translate the draft into fr/);
+      await body.fill("A newer draft");
+      assert.equal(await feed.locator(".writing-assist").count(), 0);
+      assert.equal(await feed.getByRole("button", { name: "Undo" }).count(), 0);
+    }
   }
   await feedTab.close();
+  assert.deepEqual(writes, []);
   await button("API settings").click();
   await button("Disconnect and forget key").click();
   await app.getByText("Set up AI chat").waitFor();
