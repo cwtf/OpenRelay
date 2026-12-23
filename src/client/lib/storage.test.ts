@@ -68,3 +68,19 @@ test("follows values saved by another tab", async () => {
   assert.deepEqual(seen, [{ theme: "dark" }]);
   assert.deepEqual(storage.readJson("prefs", {}), { theme: "dark" });
 });
+
+test("ignores its own write coming back with sorted keys", () => {
+  storage.writeJson("plan", { topics: ["b", "a"], mix: { z: 1, a: 2 } });
+  return storage.flushStorage().then(() => {
+    const seen: unknown[] = [];
+    const stop = storage.watchKey("plan", (value) => seen.push(value));
+    const echo = (newValue: object) => {
+      for (const listener of changeListeners) listener({ "openrelay:plan": { newValue } }, "local");
+    };
+    echo({ mix: { a: 2, z: 1 }, topics: ["b", "a"] });
+    assert.deepEqual(seen, []);
+    echo({ mix: { a: 2, z: 1 }, topics: ["a", "b"] });
+    stop();
+    assert.equal(seen.length, 1);
+  });
+});

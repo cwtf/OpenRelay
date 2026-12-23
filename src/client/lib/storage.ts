@@ -25,6 +25,14 @@ const pageStorage = (): Storage | null => {
   }
 };
 
+// chrome.storage returns objects with their keys sorted, so our own write comes back reordered.
+const sortedJson = (value: unknown) =>
+  JSON.stringify(value, (_, item) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : item,
+  );
+
 const memory = new Map<string, unknown>();
 const dirty = new Set<string>();
 const watchers = new Map<string, Set<(value: unknown) => void>>();
@@ -80,7 +88,7 @@ export const initStorage = (): Promise<void> =>
         // Our own pending write is newer than whatever another tab saved.
         if (
           dirty.has(name) ||
-          JSON.stringify(change.newValue) === JSON.stringify(memory.get(name))
+          sortedJson(change.newValue) === sortedJson(memory.get(name))
         )
           continue;
         if (change.newValue === undefined) memory.delete(name);
