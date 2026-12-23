@@ -83,7 +83,7 @@
 .ai-setup code { display: block; margin-top: 5px; user-select: all; }
 .ai-setup > * { flex: none; }
 .ai-setup label { font-weight: 550; font-size: calc(13px * var(--ts)); }
-.ai-setup input, .ai-compose input, .ai-compose textarea, .ai-compose select {
+.ai-setup input, .ai-setup select, .ai-compose input, .ai-compose textarea, .ai-compose select {
   border: 1px solid var(--outline);
   background: var(--surface-2);
   padding: 10px;
@@ -93,7 +93,7 @@
   font-weight: 400;
   font-size: calc(14px * var(--ts));
 }
-.ai-setup label input { margin-top: 6px; }
+.ai-setup label input, .ai-setup select { margin-top: 6px; }
 .ai-providers { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 .ai-providers button, .ai-intro button, .ai-source {
   border: 1px solid var(--outline);

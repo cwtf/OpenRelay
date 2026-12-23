@@ -44,7 +44,7 @@ export type ActiveThread = Thread & { reveal(id: string): void };
 export type Source = { post: string; comment?: string; author: string; title: string; quote?: string };
 export type Turn = { question: string; answer: string; sources: (Source & { number: number })[] };
 
-export function endpoint(config: AIConfig) {
+export function endpoint(config: AIConfig, listing = false) {
   const provider = providers.find(p => p.name === config.provider);
   if (!provider) throw new Error("Choose a provider.");
   let url: URL;
@@ -56,11 +56,12 @@ export function endpoint(config: AIConfig) {
     throw new Error("Use HTTPS or localhost, without credentials, query or fragment.");
   if (provider.base && config.provider !== "Ollama" && provider.base !== config.base)
     throw new Error("Use Custom API for another endpoint.");
-  if (!config.model.trim() || config.model.length > 200) throw new Error("Enter the model ID.");
+  if (!listing && (!config.model.trim() || config.model.length > 200)) throw new Error("Enter the model ID.");
   if (!config.key && !local) throw new Error("Enter an API key.");
   if (/[^!-~]/.test(config.key) || config.key.length > 8192) throw new Error("Check the API key.");
   const format = provider.format;
-  url.pathname = url.pathname.replace(/\/+$/, "") + (format === "claude" ? "/messages" :
+  url.pathname = url.pathname.replace(/\/+$/, "") + (listing ? (format === "ollama" ? "/api/tags" : "/models") :
+    format === "claude" ? "/messages" :
     format === "ollama" ? "/api/chat" : format === "responses" ? "/responses" : "/chat/completions");
   return { url, format };
 }
@@ -78,9 +79,58 @@ export function savedConfig(value: string | null): AIConfig | null {
 export type Message = { role: "user" | "assistant"; content: string };
 export type Complete = (instruction: string, messages: Message[]) => Promise<string>;
 
+async function requestAI(host: ReaderHost, config: AIConfig, { url, format }: ReturnType<typeof endpoint>,
+  signal: AbortSignal, body: string | null) {
+  const { key } = config;
+  let result;
+  try {
+    if (host.postAI) result = await host.postAI(url.href, key, body);
+    else {
+      const headers = new Headers({ "Content-Type": "application/json" });
+      if (format === "claude") {
+        headers.set("x-api-key", key);
+        headers.set("anthropic-version", "2023-06-01");
+        headers.set("anthropic-dangerous-direct-browser-access", "true");
+      } else if (key) headers.set("Authorization", "Bearer " + key);
+      const response = await fetch(url, {
+        method: body === null ? "GET" : "POST", headers, body, signal: AbortSignal.any([signal, AbortSignal.timeout(body === null ? 15_000 : 120_000)]),
+        credentials: "omit", referrerPolicy: "no-referrer", redirect: "error", cache: "no-store",
+      });
+      result = { status: response.status, body: response.ok ? await response.text() : "" };
+    }
+  } catch {
+    throw new Error("Couldn’t reach the AI service. Check the server and access in API settings.");
+  }
+  signal.throwIfAborted();
+  const { status } = result;
+  if (status === 403 && config.provider === "Ollama" && host.name === "extension")
+    throw new Error("Ollama denied access. See API settings for the extension origin to allow.");
+  if (status === 401 || status === 403) throw new Error("Access denied. Check your key and model permissions.");
+  if (status === 429) throw new Error("Rate or usage limit reached. Try again later.");
+  if (status < 200 || status >= 300) throw new Error(`AI service returned HTTP ${status}. Check the model ID and endpoint.`);
+  return result.body;
+}
+
+export async function listModels(host: ReaderHost, config: AIConfig, signal: AbortSignal): Promise<string[]> {
+  const target = endpoint(config, true);
+  if (host.allowAI && !(await host.allowAI(target.url.origin))) throw new Error("Provider access declined.");
+  signal.throwIfAborted();
+  const response = await requestAI(host, config, target, signal, null);
+  const ollama = target.format === "ollama";
+  const data = JSON.parse(response);
+  const entries = ollama ? data?.models : data?.data;
+  const ids = new Set<string>();
+  if (Array.isArray(entries)) for (const entry of entries) {
+    const id = ollama ? entry?.name ?? entry?.model : entry?.id;
+    if (typeof id === "string" && id.trim() && id.length <= 200) ids.add(id.trim());
+  }
+  if (!ids.size) throw new Error("No models returned.");
+  return [...ids].sort();
+}
+
 export function completion(host: ReaderHost, config: AIConfig, signal: AbortSignal): Complete {
   const { url, format } = endpoint(config);
-  const { key, model } = config;
+  const { model } = config;
   return async (instruction, messages) => {
     signal.throwIfAborted();
     const body = JSON.stringify(format === "responses"
@@ -88,34 +138,9 @@ export function completion(host: ReaderHost, config: AIConfig, signal: AbortSign
       : format === "claude"
         ? { model, system: instruction, messages, max_tokens: 4096 }
         : { model, messages: [{ role: "system", content: instruction }, ...messages], stream: false });
-    let result;
+    const response = await requestAI(host, config, { url, format }, signal, body);
     try {
-      if (host.postAI) result = await host.postAI(url.href, key, body);
-      else {
-        const headers = new Headers({ "Content-Type": "application/json" });
-        if (format === "claude") {
-          headers.set("x-api-key", key);
-          headers.set("anthropic-version", "2023-06-01");
-          headers.set("anthropic-dangerous-direct-browser-access", "true");
-        } else if (key) headers.set("Authorization", "Bearer " + key);
-        const response = await fetch(url, {
-          method: "POST", headers, body, signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
-          credentials: "omit", referrerPolicy: "no-referrer", redirect: "error", cache: "no-store",
-        });
-        result = { status: response.status, body: response.ok ? await response.text() : "" };
-      }
-    } catch {
-      throw new Error("Couldn’t reach the AI service. Check the server and access in API settings.");
-    }
-    signal.throwIfAborted();
-    const { status } = result;
-    if (status === 403 && config.provider === "Ollama" && host.name === "extension")
-      throw new Error("Ollama denied access. See API settings for the extension origin to allow.");
-    if (status === 401 || status === 403) throw new Error("Access denied. Check your key and model permissions.");
-    if (status === 429) throw new Error("Rate or usage limit reached. Try again later.");
-    if (status < 200 || status >= 300) throw new Error(`AI service returned HTTP ${status}. Check the model ID and endpoint.`);
-    try {
-      const data = JSON.parse(result.body);
+      const data = JSON.parse(response);
       const text = format === "responses"
         ? data.output.flatMap((item: { content?: unknown[] }) => item.content ?? [])
           .filter((part: { type: string }) => part.type === "output_text").map((part: { text: string }) => part.text).join("\n")

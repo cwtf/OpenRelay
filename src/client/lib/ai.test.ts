@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { askAI, completion, endpoint, evidence, providers, savedConfig } from "./ai.ts";
+import { askAI, completion, endpoint, evidence, listModels, providers, savedConfig } from "./ai.ts";
 import { chatLayout } from "./chatLayout.ts";
 import { readerHost } from "../../hosts/reader.ts";
 
@@ -34,6 +34,27 @@ test("every provider has a valid chat endpoint and only loopback permits plain H
   assert.throws(() => endpoint({ ...config("OpenAI"), key: "a\nb" }));
   assert.equal(endpoint({ ...config("Ollama"), key: "" }).url.href, "http://localhost:11434/api/chat");
   assert.equal(savedConfig('{"provider":"unknown"}'), null);
+});
+
+test("model discovery uses the provider endpoint without a model ID or chat body", async () => {
+  for (const name of ["Claude", "Ollama Cloud", "Custom API"]) {
+    const draft = { ...config(name), model: "" };
+    const ollama = name === "Ollama Cloud";
+    const ids = await listModels({
+      postAI: async (url, key, body) => {
+        assert.equal(url, draft.base + (ollama ? "/api/tags" : "/models"));
+        assert.equal(key, draft.key);
+        assert.equal(body, null);
+        const data = ollama ? { models: [{ name: "b" }, { model: "a" }] } :
+          { data: [{ id: "b" }, null, { id: "a" }, { id: "a" }, { id: "" }] };
+        return { status: 200, body: JSON.stringify(data) };
+      },
+    }, draft, signal);
+    assert.deepEqual(ids, ["a", "b"]);
+  }
+  await assert.rejects(listModels({ allowAI: async () => false }, config("OpenAI"), signal), /declined/);
+  await assert.rejects(listModels({ postAI: async () => ({ status: 401, body: "secret" }) },
+    config("Claude"), signal), /^Error: Access denied/);
 });
 
 test("OpenAI, Claude, Ollama and compatible adapters send the right format and extract only text", async () => {

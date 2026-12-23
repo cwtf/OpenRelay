@@ -233,7 +233,8 @@ export type ReaderView = HostChannel & {
 export type ReaderHost = {
   /** Only the extension needs a per-origin grant. Native apps post outside the WebView. */
   allowAI?(origin: string): Promise<boolean>;
-  postAI?(url: string, key: string, body: string): Promise<{ status: number; body: string }>;
+  /** A null body requests the model list via GET. */
+  postAI?(url: string, key: string, body: string | null): Promise<{ status: number; body: string }>;
   /** Shown in diagnostics only. */
   name: string;
   /**

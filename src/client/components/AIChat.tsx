@@ -6,7 +6,7 @@ import { readerHost } from "../../hosts/reader";
 import { offlineMode } from "../../extension/bridge";
 import { useNav } from "../app/nav";
 import {
-  askAI, completion, endpoint, providers, savedConfig,
+  askAI, completion, endpoint, listModels, providers, savedConfig,
   type ActiveThread, type AIConfig, type Source, type Turn,
 } from "../lib/ai";
 import { fetchPostToSave, fetchSearch, site } from "../lib/api";
@@ -37,7 +37,36 @@ function Setup({ config, finish }: {
   const custom = !provider.base;
   const savedKey = config?.provider === draft.provider && config.base === draft.base ? config.key : "";
   const [filter, setFilter] = useState<string | null>(null);
+  const [models, setModels] = useState<string[]>([]);
+  const [modelStatus, setModelStatus] = useState<"idle" | "loading" | "failed">("idle");
+  const lookup = useRef<AbortController | null>(null);
+  useEffect(() => () => lookup.current?.abort(), []);
+
+  const resetModels = () => {
+    lookup.current?.abort();
+    setModels([]);
+    setModelStatus("idle");
+  };
+  const loadModels = async (key: string) => {
+    resetModels();
+    const controller = new AbortController();
+    lookup.current = controller;
+    const { signal } = controller;
+    setModelStatus("loading");
+    try {
+      const ids = await listModels(host, { ...draft, base: draft.base.trim(), key: key.trim() }, signal);
+      if (signal.aborted) return;
+      setModels(ids);
+      setModelStatus("idle");
+      if (!savedKey && !ids.includes(draft.model) && draft.model === provider.models[0]) {
+        setDraft(current => current.model === draft.model ? { ...current, model: "" } : current);
+      }
+    } catch {
+      if (!signal.aborted) setModelStatus("failed");
+    }
+  };
   const choose = (index: number) => {
+    resetModels();
     const next = defaultConfig(index);
     setDraft(config?.provider === next.provider ? { ...config, key: "" } : next);
     setError("");
@@ -92,20 +121,37 @@ function Setup({ config, finish }: {
     </div>
     {local || custom ? <label>{local ? "Ollama server URL" : "OpenAI-compatible base URL"}
       <input type="url" required autoComplete="off" value={draft.base} placeholder="https://example.com/v1"
-        onChange={e => setDraft({ ...draft, base: e.target.value, key: "" })} />
+        onChange={e => { resetModels(); setDraft({ ...draft, base: e.target.value, key: "" }); }} />
     </label> : <small>{provider.base}</small>}
     {local && host.name === "extension" && <small>Allow this extension in Ollama, then restart Ollama.
       <code>OLLAMA_ORIGINS={location.origin}</code></small>}
     {local && <button type="button" className="ai-link" onClick={() => choose(4)}>Use Ollama Cloud API</button>}
     <label>API key{local || custom ? " (optional on localhost)" : ""}
       <input type="password" autoComplete="off" spellCheck={false} maxLength={8192} placeholder={savedKey ? "Saved · type to replace" : undefined}
-        value={draft.key} onChange={e => setDraft({ ...draft, key: e.target.value })} />
+        value={draft.key} onChange={e => {
+          const key = e.target.value;
+          setDraft({ ...draft, key });
+          // Request host access within the paste gesture, before any timer or await.
+          if (key.trim() && (e.nativeEvent as InputEvent).inputType === "insertFromPaste") void loadModels(key);
+          else resetModels();
+        }} />
     </label>
     {selected === 0 && <small>OpenAI API usage is billed separately from ChatGPT Plus.</small>}
+    <small>Pasting a key requests the provider’s model list.</small>
+    {modelStatus === "loading" && <small role="status">Loading models…</small>}
+    {modelStatus === "failed" && <small role="status">Couldn’t load models. Check access and your key, or enter a model ID manually.</small>}
+    {models.length > 0 ? <label>Available models
+      <select value={models.includes(draft.model) ? draft.model : ""}
+        onChange={e => setDraft({ ...draft, model: e.target.value })}>
+        <option value="">Select a model or enter an ID below</option>
+        {models.map(id => <option key={id} value={id}>{id}</option>)}
+      </select>
+    </label> : <button type="button" className="ai-link" disabled={modelStatus === "loading" || (!draft.key.trim() && !savedKey && !local && !custom)}
+      onClick={() => void loadModels(draft.key.trim() || savedKey)}>Load models</button>}
     <label>Model ID
       <input list="ai-models" required autoComplete="off" spellCheck={false} placeholder="Model or deployment ID"
         maxLength={200} value={draft.model} onChange={e => setDraft({ ...draft, model: e.target.value })} />
-      <datalist id="ai-models">{provider.models.map(m => <option key={m} value={m} />)}</datalist>
+      <datalist id="ai-models">{(models.length ? models : provider.models).map(m => <option key={m} value={m} />)}</datalist>
     </label>
     <small>Saved on this device only. Sending shares your message, recent chat and selected text with the provider. Charges may apply.</small>
     {error && <div className="ai-error" role="alert">{error}</div>}

@@ -466,10 +466,11 @@ class MainActivity : ComponentActivity() {
                     val url = URL(args.getString("url"))
                     val local = url.protocol == "http" && url.host in setOf("localhost", "127.0.0.1")
                     require((local || url.protocol == "https") && url.userInfo == null &&
-                        url.query == null && url.ref == null &&
+                        url.query == null && url.ref == null)
+                    val body = if (args.isNull("body")) null else args.getString("body")
+                    if (body == null) require(url.path.endsWith("/models") || url.path.endsWith("/api/tags"))
+                    else require(body.length <= 512_000 &&
                         listOf("/chat/completions", "/api/chat", "/v1/messages", "/v1/responses").any { url.path.endsWith(it) })
-                    val body = args.getString("body")
-                    require(body.length <= 512_000)
                     done(postJson(url, args.getString("key"), body), null)
                 } catch (_: Exception) {
                     done(null, Exception("AI request failed"))
@@ -634,25 +635,25 @@ class MainActivity : ComponentActivity() {
         return postJson(URL(url), null, body)
     }
 
-    private fun postJson(url: URL, apiKey: String?, body: String): JSONObject {
+    private fun postJson(url: URL, apiKey: String?, body: String?): JSONObject {
         val connection = url.openConnection() as HttpURLConnection
         try {
-            connection.requestMethod = "POST"
-            connection.doOutput = true
+            connection.requestMethod = if (body == null) "GET" else "POST"
+            connection.doOutput = body != null
             connection.connectTimeout = 15_000
-            connection.readTimeout = if (apiKey == null) 20_000 else 120_000
+            connection.readTimeout = if (apiKey == null || body == null) 20_000 else 120_000
             connection.setRequestProperty("Accept", "application/json")
             if (apiKey == null) {
                 connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             } else {
                 connection.instanceFollowRedirects = false
                 connection.setRequestProperty("Content-Type", "application/json")
-                if (url.toString() == "https://api.anthropic.com/v1/messages") {
+                if (url.toString() in setOf("https://api.anthropic.com/v1/messages", "https://api.anthropic.com/v1/models")) {
                     connection.setRequestProperty("x-api-key", apiKey)
                     connection.setRequestProperty("anthropic-version", "2023-06-01")
                 } else if (apiKey.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer $apiKey")
             }
-            connection.outputStream.use { it.write(body.toByteArray()) }
+            if (body != null) connection.outputStream.use { it.write(body.toByteArray()) }
             val status = connection.responseCode
             val text = (if (status < 400) connection.inputStream else connection.errorStream)
                 ?.bufferedReader()?.use { it.readText() } ?: ""

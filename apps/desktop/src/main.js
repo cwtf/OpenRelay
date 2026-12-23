@@ -483,17 +483,20 @@ ipcMain.handle("openrelay:ai-post", async (event, value, key, body) => {
   readerFrame(event);
   const url = new URL(value);
   const local = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
+  const valid = body === null ? /\/(models|api\/tags)$/.test(url.pathname) :
+    typeof body === "string" && body.length <= 512_000 &&
+    /\/(chat\/completions|api\/chat|v1\/messages|v1\/responses)$/.test(url.pathname);
   if ((!local && url.protocol !== "https:") || url.username || url.password ||
-      !/\/(chat\/completions|api\/chat|v1\/messages|v1\/responses)$/.test(url.pathname) ||
-      url.search || url.hash || typeof key !== "string" || typeof body !== "string" || body.length > 512_000)
+      url.search || url.hash || typeof key !== "string" || !valid)
     throw new Error("Invalid AI request");
   const headers = { "Content-Type": "application/json" };
-  if (url.href === "https://api.anthropic.com/v1/messages") {
+  if (url.href === "https://api.anthropic.com/v1/messages" || url.href === "https://api.anthropic.com/v1/models") {
     headers["x-api-key"] = key;
     headers["anthropic-version"] = "2023-06-01";
   } else if (key) headers.Authorization = "Bearer " + key;
   const response = await fetch(url, {
-    method: "POST", headers, body, redirect: "error", signal: AbortSignal.timeout(120_000),
+    method: body === null ? "GET" : "POST", headers, body, redirect: "error",
+    signal: AbortSignal.timeout(body === null ? 15_000 : 120_000),
   });
   return { status: response.status, body: response.ok ? await response.text() : "" };
 });

@@ -36,6 +36,11 @@ try {
     const request = route.request();
     const url = new URL(request.url());
     if (url.host === "api.openai.com") {
+      if (url.pathname === "/v1/models") {
+        assert.equal(request.method(), "GET");
+        assert.equal((await request.allHeaders()).authorization, "Bearer fixture-key");
+        return route.fulfill({ json: { data: [{ id: "fixture-chat" }] } });
+      }
       calls.push({ url, headers: await request.allHeaders(), body: request.postDataJSON() });
       const text = calls.length === 1 ? "One person tried LTE [2]." :
         calls.length === 2 ? "[0]" : "There was a conflicting report [3].";
@@ -76,7 +81,13 @@ try {
   const after = await fab.boundingBox();
   assert.ok(after.x < before.x - 80 && after.y < before.y - 70);
   await fab.click();
-  await app.getByLabel("API key", { exact: true }).fill("fixture-key");
+  const keyInput = app.getByLabel("API key", { exact: true });
+  await keyInput.click();
+  await keyInput.evaluate(input => {
+    input.setRangeText("fixture-key");
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste" }));
+  });
+  await app.getByLabel("Available models").selectOption("fixture-chat");
   await page.screenshot({ path: resolve(out, "ai-setup.png") });
   await button("Save and open chat").click();
   const input = app.getByLabel("Chat message");
@@ -89,6 +100,7 @@ try {
   await button("Send message").click();
   await app.locator(".ai-source").waitFor();
   assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.model, "fixture-chat");
   assert.equal(calls[0].url.pathname, "/v1/responses");
   assert.equal(calls[0].headers.authorization, "Bearer fixture-key");
   assert.ok(!calls[0].headers.cookie && !calls[0].headers.referer);
