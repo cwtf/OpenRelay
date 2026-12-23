@@ -10,6 +10,7 @@ import { SwipeActions, type SwipeAction } from './SwipeActions';
 import { usePressVote } from './VotePicker';
 import { useNav } from '../app/nav';
 import { useAccount } from '../lib/account';
+import { useTranslation, type TranslationMenu } from './Translation';
 import { site } from '../lib/api';
 
 const MAX_VISUAL_DEPTH = 10;
@@ -48,7 +49,7 @@ type CommentRowProps = {
   /** The comment a context link points at; stays highlighted. */
   focused?: boolean;
   onToggle: (id: string) => void;
-  onActions: (node: CommentNode) => void;
+  onActions: (node: CommentNode, menu: TranslationMenu) => void;
   swipe?: CommentSwipe | undefined;
   /** An archived thread Reddit no longer shows: no voting, replying or editing. */
   readOnly?: boolean;
@@ -71,6 +72,7 @@ export const CommentRow = memo(
   }: CommentRowProps) => {
     const nav = useNav();
     const account = useAccount();
+    const translation = useTranslation(node.removed ? "" : node.body);
     const vote = useVoteToggle(node.id, node.vote, node.score);
     const own = account?.name.toLowerCase() === node.author.toLowerCase();
     const live = !readOnly;
@@ -97,9 +99,9 @@ export const CommentRow = memo(
         ? [{ icon: 'comment', label: 'Parent', title: 'Go to parent comment', onClick: () => swipe.parent(node) } satisfies SwipeAction]
         : []),
       ...(writable && account?.isMod && site.features.moderation && swipe ? [{ icon: 'modShield', label: 'Mod', title: 'Moderate', onClick: () => swipe.moderate(node) } satisfies SwipeAction] : []),
-      { icon: 'more', label: 'More', title: 'More actions', onClick: () => onActions(node) },
+      { icon: 'more', label: 'More', title: 'More actions', onClick: () => onActions(node, translation.menu) },
     ];
-    const press = usePressVote(() => onActions(node), writable && !vote.fallback ? vote : null);
+    const press = usePressVote(() => onActions(node, translation.menu), writable && !vote.fallback ? vote : null);
     // Like Relay, collapsing hides only the replies; the comment stays whole.
     const collapsible = node.replies.length > 0 || node.moreReplies;
     const d = visualDepth(depth);
@@ -219,7 +221,7 @@ export const CommentRow = memo(
             aria-label="Comment actions"
             onClick={(event) => {
               event.stopPropagation();
-              onActions(node);
+              onActions(node, translation.menu);
             }}
           >
             <Icon name="more" />
@@ -234,7 +236,11 @@ export const CommentRow = memo(
               ) : null}
             </p>
           ) : (
-            <Markdown source={node.body} media={node.media} />
+            <>
+              {translation.translated}
+              {translation.original && <Markdown source={node.body} media={node.media} />}
+              {translation.controls}
+            </>
           )}
         </div>
       </div>

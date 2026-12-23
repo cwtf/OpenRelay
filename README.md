@@ -121,6 +121,14 @@ Tap a citation to check the original post or reply. The model can miss evidence 
 
 Chat is optional. Reading works without it. Messages stay in memory until you clear the chat, change connection or reload the reader. The provider may keep its own records. Keys and chat are excluded from OpenRelay sync. The extension keeps credentials in local extension storage, Android in private app storage, and desktop uses the operating system's encryption when available. Disconnecting removes the saved credentials. Browser host grants can be managed separately in the browser.
 
+### Translate posts and comments
+
+After setting up AI chat, open a post and use the translation icon beside search to choose a language. The default follows the browser or app language. Turn on **Show original alongside translation** to keep both versions visible.
+
+Choose **Translate** from the post or comment actions menu. Where the browser detects a different language locally, a shortcut also appears below the text. **Show original** switches back instantly. Translated text is plain text. Use the original for clickable links, formatting and media.
+
+Only tapping Translate sends the selected post title and text or the individual comment to your configured provider. Translation excludes chat history and other replies. Long items may take several requests, and cancelling cannot undo charges for requests already sent. The reader caches up to 100 translations in memory and clears them when you disconnect or reload.
+
 ## Removed threads
 
 A post removed by its community's moderators (or by Reddit) shows a **Restore from archive** bar in place of its text, and a thread whose comments were removed shows the bar above the comments. Nothing is fetched until you press it: it then loads the post and the removed comments from [Arctic Shift](https://github.com/ArthurHeitmann/arctic_shift), a community archive that saves Reddit posts and comments within minutes of posting, and shows them in place with an **ARCHIVE** badge. Votes, scores and replies stay Reddit's, and **Show removed** switches back. Posts and comments deleted by their authors are left as they are. When Reddit won't show a thread at all (removed by Reddit, or a private or banned community), the post screen offers the same button and rebuilds the whole thread from the archive as a read-only copy, sorted by Top, New or Old, with scores as they were when archived. If the archive has no copy, or can't be reached, the post screen says so.

@@ -2,6 +2,7 @@
 // `currentColor` and scale cleanly at any density.
 
 const PATHS = {
+  translate: 'M2 5h12M8 2v3m3 0C10 11 6 15 2 17M5 9c1 3 4 6 7 7m0 6 5-13 5 13m-8-5h6',
   ai: 'M10 4H8a6 6 0 0 0-6 6v3a6 6 0 0 0 3 5v4l5-3h4a6 6 0 0 0 6-6v-1M17 1c.7 4 1.6 5 5.5 5.5C18.6 7.1 17.7 8 17 12c-.7-4-1.6-4.9-5.5-5.5C15.4 6 16.3 5 17 1Z',
   maximize: 'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',
   restoreSize: 'M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4',

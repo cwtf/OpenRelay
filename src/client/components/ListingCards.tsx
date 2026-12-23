@@ -24,6 +24,7 @@ import { useAccount } from "../lib/account";
 import { DeleteSheet, ModActionsSheet } from "./Relay";
 import { ReplySheet } from "./ReplySheet";
 import { Sheet, SheetItem } from "./Sheet";
+import { useTranslation } from "./Translation";
 import { copyText, openUrl, redditUrl } from "../lib/platform";
 import { SwipeActions, type SwipeAction } from "./SwipeActions";
 
@@ -100,6 +101,7 @@ export const CommentCard = ({
   const vote = useVoteToggle(comment.id, comment.vote, comment.score);
   const own = account?.name.toLowerCase() === comment.author.toLowerCase();
   const selected = useIsSelectedComment(comment.id);
+  const translation = useTranslation(comment.body);
   // Relay's listing-comment overflow menu; Delete only on your own comments.
   const more = () =>
     nav.openSheet((onClosed) => (
@@ -111,6 +113,7 @@ export const CommentCard = ({
           };
           return (
             <>
+              {translation.menu(close)}
               <SheetItem icon="copy" label="Copy text" onClick={run(() => void copyText(comment.body, "Comment copied"))} />
               <SheetItem
                 icon="link"
@@ -227,7 +230,9 @@ export const CommentCard = ({
       </div>
       <ModBlock mod={comment.mod} />
       <div className="list-body">
-        <ReaderMarkdown source={comment.body} media={comment.media} />
+        {translation.translated}
+        {translation.original && <ReaderMarkdown source={comment.body} media={comment.media} />}
+        {translation.controls}
       </div>
       {children}
     </article>

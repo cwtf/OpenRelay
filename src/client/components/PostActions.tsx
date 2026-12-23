@@ -1,3 +1,4 @@
+import type { TranslationMenu } from "./Translation";
 import type { PostSummary } from "../../shared/api";
 import { site } from "../lib/api";
 import { isLemmyItem, lemmyItemUrl } from "../lib/hybrid";
@@ -30,6 +31,7 @@ export const openPostActions = (
   post: PostSummary,
   onHide?: (id: string) => void,
   onDeleted?: () => void,
+  translationMenu?: TranslationMenu,
 ) => {
   const own = currentAccount()?.name.toLowerCase() === post.author.toLowerCase();
   nav.openSheet((onClosed) => (
@@ -52,6 +54,7 @@ export const openPostActions = (
               label="Open comments"
               onClick={run(() => nav.openPost(post))}
             />
+            {translationMenu?.(close)}
             {post.crosspostParent ? (
               <SheetItem
                 icon="crosspost"

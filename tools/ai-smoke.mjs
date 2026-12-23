@@ -42,7 +42,10 @@ try {
         return route.fulfill({ json: { data: [{ id: "fixture-chat" }] } });
       }
       calls.push({ url, headers: await request.allHeaders(), body: request.postDataJSON() });
-      const text = calls.length === 1 ? "One person tried LTE [2]." :
+      const text = calls.at(-1).body.instructions?.startsWith("Translate the supplied")
+        ? JSON.stringify({ language: "en", title: "Une question de batterie",
+          body: JSON.parse(calls.at(-1).body.input[0].content).title ? "Ma batterie se vide la nuit." : "J’ai essayé la LTE." })
+        : calls.length === 1 ? "One person tried LTE [2]." :
         calls.length === 2 ? "[0]" : "There was a conflicting report [3].";
       return route.fulfill({ json: { output: [{ content: [{ type: "output_text", text }] }] } });
     }
@@ -122,6 +125,34 @@ try {
   await app.getByText("There was a conflicting report [3].").waitFor();
   assert.deepEqual(queries, ["LTE battery"]);
   assert.match(calls[2].body.input.at(-1).content, /did not improve/);
+  await button("Minimize AI chat").click();
+  await button("Translation settings").click();
+  await app.getByLabel("Translate to", { exact: true }).selectOption("fr");
+  await app.locator(".sheet").getByText("Done", { exact: true }).click();
+  const comment = app.locator('[data-cid="t1_c1"]');
+  await comment.getByRole("button", { name: "Comment actions" }).click();
+  await app.locator(".sheet").getByText("Translate to French", { exact: true }).click();
+  await comment.getByText("J’ai essayé la LTE.").waitFor();
+  assert.equal(calls.length, 4);
+  assert.deepEqual(JSON.parse(calls[3].body.input[0].content), { title: "", body: "I tried LTE overnight." });
+  await comment.getByText("Show original").click();
+  await comment.getByText("I tried LTE overnight.").waitFor();
+  await comment.getByText("Translate to French").click();
+  await comment.getByText("J’ai essayé la LTE.").waitFor();
+  assert.equal(calls.length, 4);
+  await app.locator(".post-selftext").getByText("Translate to French").click();
+  await app.getByText("Une question de batterie", { exact: true }).waitFor();
+  await app.getByText("Ma batterie se vide la nuit.", { exact: true }).waitFor();
+  assert.deepEqual(JSON.parse(calls[4].body.input[0].content), { title: post.title, body: post.selftext });
+  await button("Translation settings").click();
+  await app.getByLabel("Show original alongside translation").check();
+  await app.locator(".sheet").getByText("Done", { exact: true }).click();
+  await comment.getByText("I tried LTE overnight.").waitFor();
+  await comment.getByText("J’ai essayé la LTE.").waitFor();
+  assert.equal(calls.length, 5);
+  await app.locator(".sheet").waitFor({ state: "detached" });
+  await page.screenshot({ path: resolve(out, "ai-translation.png") });
+  await fab.click();
   await app.locator(".ai-source").last().click();
   await app.getByText("My battery did not improve.", { exact: true }).first().waitFor();
   await fab.click();
@@ -130,6 +161,7 @@ try {
   await button("Disconnect and forget key").click();
   await app.getByText("Set up AI chat").waitFor();
   assert.deepEqual(await app.evaluate(() => chrome.storage.local.get("openrelay-cloud:ai")), {});
+  await button("Translation settings").waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
   console.log("AI chat smoke passed");
 } finally {

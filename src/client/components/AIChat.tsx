@@ -15,6 +15,7 @@ import { useWindowSize } from "../lib/panes";
 import { readJson, writeJson } from "../lib/storage";
 import { Icon } from "./Icon";
 import "../styles/ai.css";
+import { translationConnection } from "./Translation";
 
 const host = readerHost();
 const secrets = host.cloud?.secrets;
@@ -217,7 +218,7 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
   };
 
   useEffect(() => {
-    if (!open || !secrets) return;
+    if (!secrets) return;
     let ignore = false;
     void secrets.get("ai").then(raw => {
       if (ignore) return;
@@ -227,7 +228,7 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
     return () => { ignore = true; };
   }, [open]);
   useEffect(() => () => job.current?.abort(), []);
-  useEffect(() => { reset(); }, [config]);
+  useEffect(() => { reset(); translationConnection(config ?? null); }, [config]);
   useEffect(() => {
     setScope("thread");
     setSearch("");

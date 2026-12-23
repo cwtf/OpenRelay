@@ -82,6 +82,7 @@ import {
   toast,
 } from "../lib/platform";
 import { readPosts } from "../lib/storage";
+import { TranslationSettings, useTranslation, type TranslationMenu } from "../components/Translation";
 import type { ActiveThread } from "../lib/ai";
 
 type Row =
@@ -974,7 +975,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
   };
 
   const commentActions = useCallback(
-    (node: CommentNode) => {
+    (node: CommentNode, translationMenu: TranslationMenu) => {
       const own =
         currentAccount()?.name.toLowerCase() === node.author.toLowerCase();
       const path = tree ? findPath(tree, node.id) : null;
@@ -1056,6 +1057,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
                     })}
                   />
                 ) : null}
+                {translationMenu(close)}
                 <SheetItem
                   icon="copy"
                   label="Copy text"
@@ -1149,6 +1151,12 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
       : post;
   // A removed post's "[removed]" body gives way to the restore bar.
   const body = postRemoved && shown === post ? undefined : shown?.body;
+  const excerpt = !bodyLoaded && shown?.media.kind === "self" ? shown.excerpt : undefined;
+  const translation = useTranslation(body || excerpt || "", shown?.title);
+  const heading = <>
+    {translation.result && <h1 className="post-title" dir="auto">{translation.result.title}</h1>}
+    {translation.original && <h1 className="post-title translation-original">{shown?.title}</h1>}
+  </>;
   const capturedAt = shown?.capturedAt;
   const captured = capturedAt ? (
     <p className="archive-captured">
@@ -1393,6 +1401,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
                 {plural(commentCount, "comment")} · {sortLabel[sort]}
               </span>
             </div>
+            <TranslationSettings />
             <button
               type="button"
               className="icon-btn"
@@ -1459,7 +1468,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
               >
                 <div className="row-main">
                   <PostMeta post={shown} showSub showControversial />
-                  <h1 className="post-title">{shown.title}</h1>
+                  {heading}
                   <PostFlags post={shown} />
                   {captured}
                 </div>
@@ -1468,7 +1477,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
             ) : (
               <section className="post-head">
                 <PostMeta post={shown} showSub showControversial />
-                <h1 className="post-title">{shown.title}</h1>
+                {heading}
                 <PostFlags post={shown} />
                 {captured}
               </section>
@@ -1478,17 +1487,15 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
                 <MediaFrame post={shown} variant="detail" />
               </section>
             ) : null}
-            {body ? (
+            {body || excerpt ? (
               <section className="post-selftext">
-                <Markdown source={body} />
-              </section>
-            ) : shown.media.kind === "self" && !bodyLoaded && shown.excerpt ? (
-              <section className="post-selftext">
-                <div className="md">
-                  <p style={{ color: "var(--text-2)" }}>{shown.excerpt}</p>
-                </div>
+                {translation.translated}
+                {translation.original && (body ? <Markdown source={body} /> : (
+                  <div className="md"><p style={{ color: "var(--text-2)" }}>{excerpt}</p></div>
+                ))}
               </section>
             ) : null}
+            {translation.controls && <section className="post-selftext">{translation.controls}</section>}
             {postRemoved ? restoreBar() : null}
             {/* Relay's row of circles under the post: score, comments, reply,
                 share. View on Reddit lives in the post actions sheet. */}
@@ -1721,7 +1728,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
             label: "More",
             title: "Post actions",
             disabled: !post,
-            onClick: () => post && openPostActions(nav, post, undefined, nav.back),
+            onClick: () => post && openPostActions(nav, post, undefined, nav.back, translation.menu),
           },
         ]}
       />
