@@ -159,11 +159,24 @@ try {
   assert.deepEqual(queries, ["LTE battery"]);
   assert.match(calls[2].body.input.at(-1).content, /did not improve/);
   await button("Minimize AI chat").click();
-  await button("Translation settings").click();
-  await app.getByLabel("Translate to", { exact: true }).selectOption("fr");
-  await app.locator(".sheet").getByText("Done", { exact: true }).click();
+  assert.equal(await button("Translation settings").count(), 0);
+  // Dual pane keeps the post open while changing preferences from the feed.
+  const settings = app.getByRole("dialog", { name: "Settings", exact: true });
+  const language = settings.getByLabel("Translate to", { exact: true });
+  const both = settings.getByRole("switch", { name: "Show original alongside translation" });
+  async function inSettings(check) {
+    await page.setViewportSize({ width: 1000, height: 780 });
+    await button("Settings").click();
+    await settings.waitFor();
+    await page.setViewportSize({ width: 375, height: 730 });
+    await check();
+    await settings.press("Escape");
+    await settings.waitFor({ state: "detached" });
+  }
+  await inSettings(() => language.selectOption("fr"));
   const comment = app.locator('[data-cid="t1_c1"]');
   await comment.getByRole("button", { name: "Comment actions" }).click();
+  assert.equal(await app.locator(".sheet").getByText("Translation settings").count(), 0);
   await app.locator(".sheet").getByText("Translate to French", { exact: true }).click();
   await comment.getByText("J’ai essayé la LTE.").waitFor();
   assert.equal(calls.length, 4);
@@ -177,13 +190,13 @@ try {
   await app.getByText("Une question de batterie", { exact: true }).waitFor();
   await app.getByText("Ma batterie se vide la nuit.", { exact: true }).waitFor();
   assert.deepEqual(JSON.parse(calls[4].body.input[0].content), { title: post.title, body: post.selftext });
-  await button("Translation settings").click();
-  await app.getByLabel("Show original alongside translation").check();
-  await app.locator(".sheet").getByText("Done", { exact: true }).click();
+  await inSettings(async () => {
+    assert.equal(await language.inputValue(), "fr");
+    await both.click();
+  });
   await comment.getByText("I tried LTE overnight.").waitFor();
   await comment.getByText("J’ai essayé la LTE.").waitFor();
   assert.equal(calls.length, 5);
-  await app.locator(".sheet").waitFor({ state: "detached" });
   await page.screenshot({ path: resolve(out, "ai-translation.png") });
   await fab.click();
   await app.locator(".ai-source").last().click();
@@ -201,6 +214,10 @@ try {
     .some(([key, run]) => key.startsWith("openrelay:research-v1:") && run.state?.phase === "Reviewer"));
   await app.evaluate(() => location.reload());
   await fab.waitFor();
+  await inSettings(async () => {
+    assert.equal(await language.inputValue(), "fr");
+    assert.equal(await both.isChecked(), true);
+  });
   await fab.click();
   await app.getByLabel("Chat context").selectOption("deep");
   await app.locator(".ai-run").getByText("Resume").click();
@@ -254,7 +271,11 @@ try {
   await button("Disconnect and forget key").click();
   await app.getByText("Set up AI chat").waitFor();
   assert.deepEqual(await app.evaluate(() => chrome.storage.local.get("openrelay-cloud:ai")), {});
-  await button("Translation settings").waitFor({ state: "detached" });
+  await button("Minimize AI chat").click();
+  await inSettings(async () => {
+    assert.equal(await language.count(), 0);
+    assert.equal(await both.count(), 0);
+  });
   assert.deepEqual(errors, []);
   console.log("AI chat smoke passed");
 } finally {

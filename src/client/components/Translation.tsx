@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { readerHost } from "../../hosts/reader";
-import { useNav } from "../app/nav";
 import { completion, savedConfig, type AIConfig } from "../lib/ai";
 import { foreignLanguage, translate, type Translation } from "../lib/translate";
 import { readJson, writeJson } from "../lib/storage";
 import { decodeEntities } from "../lib/markdownParser";
 import { Icon } from "./Icon";
-import { Sheet, SheetItem } from "./Sheet";
+import { SheetItem } from "./Sheet";
 import "../styles/translation.css";
 
 const host = readerHost();
@@ -17,6 +16,10 @@ function name(code: string) {
   try { return names.of(code) ?? code; } catch { return code; }
 }
 languages.sort((a,b) => name(a).localeCompare(name(b)));
+const languageOptions = [
+  { value: "", label: "System default · " + name(system) },
+  ...languages.map(value => ({ value, label: name(value) })),
+];
 const defaults = { language: "", both: false };
 const preferences = () => readJson("translation", defaults);
 const listeners = new Set<() => void>();
@@ -36,39 +39,17 @@ export function translationConnection(config: AIConfig | null) {
   notify();
 }
 
-function Settings({ onClosed }: { onClosed: () => void }) {
-  const prefs = useSyncExternalStore(subscribe, preferences);
-  function update(value: typeof defaults) {
-    writeJson("translation", value);
-    notify();
-  }
-  return <Sheet title="Translation settings" onClosed={onClosed}>{close => <>
-    <label className="translation-setting">Translate to
-      <select aria-label="Translate to" value={prefs.language} onChange={e => update({ ...prefs, language: e.target.value })}>
-        <option value="">System default · {name(system)}</option>
-        {languages.map(code => <option key={code} value={code}>{name(code)}</option>)}
-      </select>
-    </label>
-    <label className="translation-setting">Show original alongside translation
-      <input type="checkbox" checked={prefs.both} onChange={e => update({ ...prefs, both: e.target.checked })} />
-    </label>
-    <p className="translation-note">Translate sends only the selected post or comment to your AI chat provider. Long posts may use several requests. Provider charges may apply.</p>
-    <SheetItem icon="check" label="Done" onClick={close} />
-  </>}</Sheet>;
-}
-
-export function TranslationSettings() {
-  const nav = useNav();
+export function useTranslationSettings() {
   const prefs = useSyncExternalStore(subscribe, preferences);
   const enabled = useSyncExternalStore(subscribe, () => !!connection);
-  return enabled ? <button type="button" className="translate-pill" aria-label="Translation settings"
-    onClick={() => nav.openSheet(onClosed => <Settings onClosed={onClosed} />)}>
-    <Icon name="translate" size={18} /><span>{name(prefs.language || system)}</span><Icon name="chevronDown" size={16} />
-  </button> : null;
+  function update(changes: Partial<typeof defaults>) {
+    writeJson("translation", { ...prefs, ...changes });
+    notify();
+  }
+  return enabled ? { prefs, update, languageOptions } : null;
 }
 
 export function useTranslation(body: string, title = "") {
-  const nav = useNav();
   const prefs = useSyncExternalStore(subscribe, preferences);
   const provider = useSyncExternalStore(subscribe, () => connection);
   const target = languages.includes(prefs.language) ? prefs.language : system;
@@ -124,13 +105,9 @@ export function useTranslation(body: string, title = "") {
       if (job.current === controller) job.current = null;
     }
   }
-  const menu = (close: () => void) => key ? <>
+  const menu = (close: () => void) => key ?
     <SheetItem icon="translate" label={label} onClick={() => { close(); void toggle(); }} />
-    <SheetItem icon="globe" label="Translation settings" onClick={() => {
-      close();
-      nav.openSheet(onClosed => <Settings onClosed={onClosed} />);
-    }} />
-  </> : null;
+    : null;
   const controls = key && (detected === key || current) ? <div className="translation-controls" aria-live="polite">
     {result ? <span><Icon name="translate" size={16} /> AI translated{result.language && result.language !== "und" ? " from " + name(result.language) : ""}</span>
       : current?.busy ? <span>Translating…</span> : current?.error ? <span role="alert">{current.error}</span> : null}

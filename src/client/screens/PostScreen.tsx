@@ -82,7 +82,7 @@ import {
   toast,
 } from "../lib/platform";
 import { readPosts } from "../lib/storage";
-import { TranslationSettings, useTranslation, type TranslationMenu } from "../components/Translation";
+import { useTranslation, type TranslationMenu } from "../components/Translation";
 import type { ActiveThread } from "../lib/ai";
 
 type Row =
@@ -1401,7 +1401,6 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
                 {plural(commentCount, "comment")} · {sortLabel[sort]}
               </span>
             </div>
-            <TranslationSettings />
             <button
               type="button"
               className="icon-btn"

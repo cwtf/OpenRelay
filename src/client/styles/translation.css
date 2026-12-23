@@ -17,15 +17,6 @@
   border-radius: 20px;
 }
 .translate-pill:hover, .translation-link:hover { text-decoration: underline; }
-.appbar .translate-pill span {
-  max-width: 110px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-@media (max-width: 480px) {
-  .appbar .translate-pill span, .appbar .translate-pill .icon:last-child { display: none; }
-}
 .translation-controls {
   flex-wrap: wrap;
   color: var(--text-2);
@@ -39,21 +30,3 @@
   margin-top: 8px;
   color: var(--text-2);
 }
-.translation-setting, .translation-note {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 18px;
-  font-size: 15px;
-}
-.translation-setting select {
-  max-width: 65%;
-  border-radius: 8px;
-  padding: 8px;
-  color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--outline);
-}
-.translation-setting input { width: 19px; height: 19px; accent-color: var(--primary); }
-.translation-note { color: var(--text-2); font-size: 13px; line-height: 1.5; }

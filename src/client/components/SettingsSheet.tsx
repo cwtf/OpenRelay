@@ -19,6 +19,7 @@ import { useMutedCommunities } from "../lib/muted";
 import { SERVICE, cloudServices, lastSynced, useCloudSync } from "../lib/cloudSync";
 import { Icon, type IconName } from "./Icon";
 import { Sheet, SheetItem } from "./Sheet";
+import { useTranslationSettings } from "./Translation";
 
 type Option<T extends string> = { value: T; label: string; icon?: IconName };
 
@@ -251,6 +252,7 @@ export const SettingsSheet = ({ onClosed }: { onClosed: () => void }) => {
   const { prefs, update } = usePrefs();
   const muted = useMutedCommunities();
   const sync = useCloudSync();
+  const translation = useTranslationSettings();
   useSyncExternalStore(readPosts.subscribe, readPosts.getVersion);
   const readCount = readPosts.size;
   const set =
@@ -452,6 +454,34 @@ export const SettingsSheet = ({ onClosed }: { onClosed: () => void }) => {
             Comments and posts use this size. Pick whatever is most comfortable
             for long threads.
           </div>
+
+          {translation ? (
+            <>
+              <div className="sheet-section">Translation</div>
+              <label className="setting">
+                <span className="label">Translate to</span>
+                <select
+                  aria-label="Translate to"
+                  value={translation.prefs.language}
+                  onChange={(event) => translation.update({ language: event.target.value })}
+                  style={{ ...selectStyle, maxWidth: "65%" }}
+                >
+                  {translation.languageOptions.map(({ value, label }) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
+                </select>
+              </label>
+              <Toggle
+                label="Show original alongside translation"
+                value={translation.prefs.both}
+                onChange={(both) => translation.update({ both })}
+              />
+              <p className="text-preview">
+                Translate sends only the selected post or comment to your AI chat
+                provider. Long posts may use several requests. Provider charges may apply.
+              </p>
+            </>
+          ) : null}
 
           <div className="sheet-section">Comments</div>
           <Segmented

@@ -145,7 +145,7 @@ To set an estimated dollar cap, enter the highest price per million tokens acros
 
 ### Translate posts and comments
 
-After setting up AI chat, open a post and use the translation icon beside search to choose a language. The default follows the browser or app language. Turn on **Show original alongside translation** to keep both versions visible.
+After setting up AI chat, open **Settings → Translation** and choose a language under **Translate to**. The default follows the browser or app language. Turn on **Show original alongside translation** to keep both versions visible.
 
 Choose **Translate** from the post or comment actions menu. Where the browser detects a different language locally, a shortcut also appears below the text. **Show original** switches back instantly. Translated text is plain text. Use the original for clickable links, formatting and media.
 
