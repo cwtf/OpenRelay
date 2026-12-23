@@ -170,6 +170,29 @@
 .ai-run button { flex: none; }
 .ai-log .ai-line { overflow-wrap: anywhere; }
 .ai-sharing { display: flex; align-items: center; gap: 6px; font-size: calc(13px * var(--ts)); margin-bottom: 6px; }
+.ai-recommend > strong { display: block; margin: 12px 0 6px; font-size: calc(18px * var(--ts)); }
+.pick-again { margin: 4px auto 10px; padding: 4px 12px; }
+.ai-panel .pick-name { border-radius: 20px 8px 8px 20px; padding-right: 4px; }
+.ai-recommend details { color: var(--text-2); margin: 8px 0 12px; overflow-wrap: anywhere; }
+.ai-recommend summary { color: var(--primary); cursor: pointer; }
+.ai-recommend p { margin: 6px 0; line-height: 1.45; overflow-wrap: anywhere; }
+.ai-pick { padding: 14px 0 5px; border-bottom: 1px solid var(--divider); }
+.ai-pick .pick-name { display: flex; gap: 10px; align-items: center; text-align: left; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.pick-name small { display: block; font-weight: 400; }
+.ai-pick .btn { flex: none; }
+.ai-pick p { color: var(--text-2); }
+.pick-posts { background: var(--surface-2); border-radius: 10px; padding: 8px; }
+.pick-posts button { display: block; text-align: left; padding: 6px; overflow-wrap: anywhere; }
+.ai-compose .ai-sharing { margin-top: 6px; line-height: 1.4; }
+.personal-header { display: grid; gap: 8px; font-size: calc(14px * var(--ts)); }
+.personal-header .ai-line { flex-wrap: wrap; }
+.personal-choices { display: flex; gap: 6px; flex-wrap: wrap; }
+.personal-choices .btn { font-size: calc(13px * var(--ts)); padding: 7px 11px; overflow-wrap: anywhere; }
+.personal-choices .btn[aria-pressed=true] { background: var(--primary); color: var(--on-primary); }
+.feed-reason { margin: 0 14px; border-top: 1px solid var(--divider); color: var(--text-2); font-size: calc(12.5px * var(--ts)); }
+.feed-reason button { display: flex; align-items: center; gap: 7px; padding: 9px 0; text-align: left; line-height: 1.4; overflow-wrap: anywhere; }
+.feed-reason .icon, .feed-reason .personal-choices button { color: var(--primary); }
+.feed-reason .personal-choices { column-gap: 16px; }
 .ai-compose .ai-sharing input { width: auto; flex: none; }
 
 /* Keep AI Assist visible while the Markdown toolbar scrolls on narrow screens. */

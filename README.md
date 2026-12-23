@@ -125,6 +125,16 @@ Tap a citation to check the original post or reply. The model can miss evidence 
 
 Chat is optional. Reading works without it. Apart from research sessions you choose to save, messages stay in memory until you clear the chat, change connection or reload the reader. The provider may keep its own records. Keys, chat and research sessions are excluded from OpenRelay sync. The extension keeps credentials in local extension storage, Android in private app storage, and desktop uses the operating system's encryption when available. Disconnecting removes the saved credentials. Browser host grants can be managed separately in the browser.
 
+### Subreddit recommendations and For you
+
+On Reddit, tap the feed title and choose **For you** below **Home** and **Popular**. Sign in and join at least one subreddit. The feed starts with posts from your subscriptions and gives favourites extra weight. Opening or refreshing it makes no AI requests. Reddit Home stays available.
+
+In a new AI chat, choose **Find new subreddits** or **Build a personalized Home feed**. Edit the suggested prompt, choose **For you**, **Hidden gems** or **Surprise me**, and review the sharing checkbox before sending. OpenRelay refreshes the subscription list and sends your prompt and all current subreddit names to your configured provider in batches of up to 250. Feed requests also share prior topic keywords and the community mix. These requests exclude chat history, votes and post text. Subscription names can reveal personal interests. Each batch can incur charges.
+
+OpenRelay checks suggestions against Reddit and excludes joined, muted, dismissed and adult communities. Tap a name to preview posts, **Open community** to browse, or **Join** to subscribe. The explanations come from the model and can be wrong. Building a feed also saves the verified suggestions, reasons, topics and ranking preferences locally for that account. No community is joined automatically.
+
+Use **Tune feed** to choose **Joined only**, **Balanced** (about one discovery in five posts) or **More discovery** (up to half when enough joined posts are available). Tap a post’s explanation to give feedback. You can boost a topic, refine the feed in chat, make it your startup feed or reset personalization. OpenRelay ranks loaded Reddit posts locally and rotates through suggested communities as you scroll. The mix depends on available posts. For you refreshes every 15 minutes while idle, visible and at the top. Resetting clears the saved feed preferences and dismissals without changing Reddit subscriptions.
+
 ### AI Assist
 
 After setting up AI chat, tap **AI Assist** beside the formatting tools in a comment or below the body of a new text post. Use **Rewrite**, **Shorten** or **Proofread** on your text. For **Tone** or **Translate**, choose a tone or language and tap **Generate**. **Draft** can start from a few notes in the editor, the post title or the excerpt you’re replying to.
@@ -255,7 +265,7 @@ npm ci
 npm run check
 ```
 
-This runs TypeScript, 312 unit tests, and the production build (**dist/** for Chrome, **dist-firefox/** for Firefox). Reload the extension in Chrome after rebuilding.
+This runs TypeScript, 320 unit tests, and the production build (**dist/** for Chrome, **dist-firefox/** for Firefox). Reload the extension in Chrome after rebuilding.
 
 An additional Chromium test loads the **real built extension** into an isolated browser profile and uses deterministic Reddit HTML/JSON fixtures. With Playwright and its Chromium installed:
 

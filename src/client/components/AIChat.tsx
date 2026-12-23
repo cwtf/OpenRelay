@@ -25,6 +25,8 @@ import { ResearchControls, Trace, type Run } from "./ResearchControls";
 import { Icon } from "./Icon";
 import "../styles/ai.css";
 import { setAIConnection } from "./Translation";
+import { Recommendations } from "./Recommendations";
+import { useAccount } from "../lib/account";
 
 const host = readerHost();
 const secrets = host.cloud?.secrets;
@@ -171,6 +173,7 @@ function Setup({ config, finish }: {
 }
 
 type Props = {
+  personalizeRequest: number;
   open: boolean;
   setOpen: (open: boolean) => void;
   hidden: boolean;
@@ -181,8 +184,10 @@ type Props = {
   listing: boolean;
 };
 
-export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, listing }: Props) {
+export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, listing, personalizeRequest }: Props) {
   const nav = useNav();
+  const account = useAccount();
+  const [recommendations, showRecommendations] = useState<"suggest" | "personalize">();
   const { width, height } = useWindowSize();
   const [position, setPosition] = useState(() => readJson<ChatPosition | null>(POSITION, null));
   const [full, setFull] = useState(() => readJson(FULL, false));
@@ -253,6 +258,12 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
   }, [open]);
   useEffect(() => () => job.current?.abort(), []);
   useEffect(() => { reset(); setLimits(defaults); setAIConnection(config ?? null); }, [config, archive]);
+  useEffect(() => {
+    if (!personalizeRequest) return;
+    stop();
+    setSettings(false);
+    showRecommendations("personalize");
+  }, [personalizeRequest]);
   useEffect(() => {
     setResume(undefined);
     setSharePage(false);
@@ -429,7 +440,7 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
           {settings && config ? <button className="icon-btn" aria-label="Back to chat" onClick={() => setSettings(false)}><Icon name="back" /></button> : <Icon name="ai" />}
           <strong>{setup ? config ? "API settings" : "Set up AI chat" : "AI chat"}</strong>
           {!setup && <>
-            <button className="icon-btn" aria-label="New chat" onClick={reset}><Icon name="plus" /></button>
+            <button className="icon-btn" aria-label="New chat" onClick={() => { showRecommendations(undefined); reset(); }}><Icon name="plus" /></button>
             <button className="icon-btn" aria-label="API settings" onClick={() => { stop(); setSettings(true); }}><Icon name="tune" /></button>
           </>}
           <button className="icon-btn" aria-label={full ? "Restore default size" : "Enter full screen"} onClick={toggleFull}>
@@ -438,12 +449,16 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
           <button className="icon-btn" aria-label="Minimize chat" onClick={minimize}><Icon name="minimize" /></button>
         </header>
         {config === undefined ? <div className="spinner" /> : setup ?
-          <Setup config={config} finish={value => { setConfig(value); setSettings(false); }} /> : <>
+          <Setup config={config} finish={value => { setConfig(value); setSettings(false); }} /> : recommendations ? null : <>
           <div className="ai-log" ref={log} role="log">
             <button className="ai-link" onClick={() => { stop(); setSettings(true); }}>{config.provider} · {config.model} <Icon name="chevronDown" size={16} /></button>
             {!turns.length && !pending && !error && <div className="ai-intro">
               <strong>{mode === "thread" ? "Ask about this thread" : mode === "search" ? "Investigate related posts" :
                 mode === "page" ? "Ask about this page" : "Ask a question"}</strong>
+              {site.name === "Reddit" && !offlineMode && (mode === "chat" || mode === "thread") && <>
+                <button onClick={() => showRecommendations("suggest")}>Find new subreddits<Icon name="chevronRight" size={16} /></button>
+                <button onClick={() => showRecommendations("personalize")}>Build a personalized Home feed<Icon name="chevronRight" size={16} /></button>
+              </>}
               {mode === "page" && <button onClick={() => setQuestion("Summarize the main stories and recurring themes on this page.")}>
                 Summarize this page<Icon name="chevronRight" size={16} /></button>}
               {mode === "thread" && ["What did the original poster say later?", "Where do people disagree?", "Which replies give first-hand evidence?"].map(q =>
@@ -524,6 +539,9 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
           </form>
         </>}
       </>}
+      {config && !settings && recommendations && <Recommendations
+        key={JSON.stringify([account?.name, config.provider, config.base, config.model, personalizeRequest])}
+        config={config} kind={recommendations} minimize={minimize} back={() => showRecommendations(undefined)} />}
     </dialog>
   </>;
 }

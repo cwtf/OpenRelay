@@ -27,6 +27,10 @@ import {
 } from "../components/CommunityPanels";
 import { SubredditSheet } from "../components/Drawer";
 import { PostCard } from "../components/PostCard";
+import { PersonalHeader } from "../components/PersonalFeed";
+import { personalPage, usePersonalFeed } from "../lib/personalFeed";
+import { FOR_YOU } from "../lib/recommendations";
+import { ensureSubscriptions, useFavourites, useSubscriptions } from "../lib/subscriptions";
 import { snapshot, type ChatPageRef } from "../lib/chatPage";
 import { BottomBar } from "../components/Relay";
 import { SortDropdown } from "../components/SortDropdown";
@@ -212,7 +216,14 @@ export const FeedScreen = ({
 }: FeedScreenProps) => {
   const nav = useNav();
   const { prefs, update } = usePrefs();
-  const about = useAbout(sub);
+  const personal = sub === FOR_YOU;
+  const { account, prefs: settings } = usePersonalFeed();
+  const subscriptions = useSubscriptions();
+  const favourites = useFavourites();
+  const plan = useMemo(() => personal ? {
+    settings, favourites, names: account ? subscriptions.items.map(item => item.name) : [],
+  } : null, [personal, account, settings, subscriptions.items, favourites]);
+  const about = useAbout(personal ? "" : sub);
   const picture = useFeedPicture(sub, about);
   const key = `${sub.toLowerCase()}|${sort}|${timeframe}`;
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -263,12 +274,9 @@ export const FeedScreen = ({
               : "refreshing",
       }));
       try {
-        const page = await fetchFeed(
-          sub,
-          sort,
-          timeframe,
-          mode === "more" ? after : null,
-        );
+        const page = plan
+          ? await personalPage(sort, timeframe, after, plan.settings, plan.names, plan.favourites)
+          : await fetchFeed(sub, sort, timeframe, after);
         if (id !== requestId.current) return;
         const arrivedRead = readAmong(page.posts);
         setReadOnArrival((current) =>
@@ -294,7 +302,7 @@ export const FeedScreen = ({
         }));
       }
     },
-    [sub, sort, timeframe],
+    [sub, sort, timeframe, plan],
   );
 
   // Switch feeds: restore from memory when we can, otherwise fetch.
@@ -316,16 +324,29 @@ export const FeedScreen = ({
     setPeek(false);
   }, [key, load]);
 
+  // Refresh only an idle, visible For you feed at the top. Never move a reader mid-scroll.
+  useEffect(() => {
+    if (!plan?.names.length || state.status !== "idle") return;
+    const timer = window.setInterval(() => {
+      const root = scrollerRef.current;
+      if (document.hidden || !root || root.scrollTop > 0 || root.closest(".is-covered") ||
+        document.querySelector("dialog[open], .layer")) return;
+      ensureSubscriptions();
+      void load("refresh");
+    }, 15 * 60_000);
+    return () => window.clearInterval(timer);
+  }, [plan, load, state.status]);
+
   // Persist the feed for instant back-navigation between communities/sorts.
   useEffect(() => {
-    if (state.status !== "idle" || !state.posts.length) return;
+    if (personal || state.status !== "idle" || !state.posts.length || "recommendation" in state.posts[0]!) return;
     feedCache.set(key, {
       posts: state.posts,
       after: state.after,
       scrollTop: scrollerRef.current?.scrollTop ?? 0,
       at: feedCache.get(key)?.at ?? Date.now(),
     });
-  }, [key, state]);
+  }, [key, state, personal]);
 
   // Infinite scroll.
   useEffect(() => {
@@ -433,7 +454,7 @@ export const FeedScreen = ({
   );
   const feedOwner = useRef({});
   useImperativeHandle(chatPage, () => () => snapshot(scrollerRef.current,
-    { kind: "feed", name: sub, sort, timeframe }, visible, { sub, sort, timeframe, after: state.after }));
+    { kind: "feed", name: sub, sort, timeframe }, visible, personal ? undefined : { sub, sort, timeframe, after: state.after }));
   useEffect(
     () =>
       setOfflineFeed(feedOwner.current, {
@@ -441,7 +462,7 @@ export const FeedScreen = ({
         sort,
         timeframe,
         posts: visible,
-        after: state.after,
+        after: personal ? null : state.after,
       }),
     [sub, sort, timeframe, visible, state.after],
   );
@@ -668,7 +689,7 @@ export const FeedScreen = ({
         <div className="feed" data-layout={prefs.layout} ref={feedRef}>
           {/* Relay's community header: banner, 72px icon, title, member
               count and description, with Subscribe and the ⋮ menu. */}
-          <div className={`feed-banner${isCommunity(sub) ? " is-community" : ""}`}>
+          {personal ? <PersonalHeader /> : <div className={`feed-banner${isCommunity(sub) ? " is-community" : ""}`}>
             {isCommunity(sub) ? (
               <div
                 className="community-banner"
@@ -728,7 +749,7 @@ export const FeedScreen = ({
                 {about.description}
               </button>
             ) : null}
-          </div>
+          </div>}
           {state.status === "loading" ? (
             <Skeletons layout={prefs.layout} />
           ) : null}
@@ -765,7 +786,7 @@ export const FeedScreen = ({
                 </button>
               </FeedMessage>
             )
-          ) : state.status === "idle" && !visible.length ? (
+          ) : state.status === "idle" && !visible.length && (!personal || plan?.names.length) ? (
             <FeedMessage icon="new" title="Nothing here yet">
               <span>No posts match this sort. Try another view.</span>
             </FeedMessage>

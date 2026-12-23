@@ -11,6 +11,7 @@ import { useNav } from "../app/nav";
 import { hueOf } from "../lib/format";
 import { readJson, writeJson } from "../lib/storage";
 import { recentCommunities } from "../lib/site";
+import { FOR_YOU } from "../lib/recommendations";
 import {
   ensureSubscriptions,
   isFavourite,
@@ -462,7 +463,11 @@ const CommunityRow = ({
         ) : (
           <CommunityIcon name={name} {...(info ? { info } : {})} />
         )}
-        <span className="label">{label ?? name}</span>
+        {name === FOR_YOU ? <span className="lines">
+          <span className="label">{name}</span>
+          <span className="detail" aria-hidden>Tailored to your subscriptions</span>
+        </span> : <span className="label">{label ?? name}</span>}
+        {feedIcon && active && <Icon name="check" size={19} />}
         {info?.nsfw ? <span className="sub-nsfw">NSFW</span> : null}
       </button>
       {starrable ? (
@@ -668,6 +673,7 @@ const SkeletonRows = () => (
 const FEED_ICONS: Record<string, IconName> = {
   home: "home",
   popular: "rising",
+  [FOR_YOU.toLowerCase()]: "ai",
   all: "globe",
 };
 
@@ -678,7 +684,8 @@ const byName = (a: string, b: string) =>
   a.localeCompare(b, undefined, { sensitivity: "base" });
 
 /** Home plus the featured feeds (Popular), which are not communities. */
-const feedNames = (featured: string[]) => [...new Set(["Home", ...featured])];
+const feedNames = (featured: string[]) => [...new Set(["Home", ...featured,
+  ...(site.name === "Reddit" ? [FOR_YOU] : [])])];
 
 /**
  * Relay's community list: the "Subreddit search…" pill, then Feeds,

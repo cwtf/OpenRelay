@@ -7,6 +7,8 @@ import { useLongPress } from '../lib/gestures';
 import { useIsSelectedPost } from '../lib/panes';
 import { readPosts } from '../lib/storage';
 import { Icon } from './Icon';
+import { FeedReason } from './PersonalFeed';
+import type { PersonalPost } from '../lib/personalFeed';
 import {
   ControversialChip,
   MediaFrame,
@@ -35,7 +37,7 @@ const useIsRead = (id: string): boolean => {
 };
 
 type PostCardProps = {
-  post: PostSummary;
+  post: PersonalPost;
   layout: Prefs['layout'];
   showThumbnails: boolean;
   showSub: boolean;
@@ -286,6 +288,7 @@ export const PostCard = memo(
           <div className="card-foot">
             <Stats post={post} onMore={more} />
           </div>
+          {post.recommendation && <FeedReason post={post} />}
         </article>
         </SwipeActions>
         {press.picker}
@@ -304,6 +307,7 @@ export const PostCard = memo(
         {hit}
         <PostRow post={post} showSub={showSub} thumb={thumb} offline={offline} onMore={more} />
         {crosspost}
+        {post.recommendation && <FeedReason post={post} />}
       </article>
       </SwipeActions>
       {press.picker}

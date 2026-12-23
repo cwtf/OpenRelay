@@ -519,13 +519,14 @@ async function fetchAbout(sub: string): Promise<AboutResponse> {
     };
   const result = await json(prefix(sub) + "/about.json?raw_json=1");
   const d = result?.data;
-  if (!d) throw new ApiFailure("Community information unavailable");
+  if (typeof d?.display_name !== "string" || !d.display_name)
+    throw new ApiFailure("Community information unavailable");
   const icon = safeUrl(d.community_icon) || safeUrl(d.icon_img);
   const banner =
     safeUrl(d.banner_background_image) || safeUrl(d.banner_img) || safeUrl(d.mobile_banner_image);
   return {
     about: {
-      name: d.display_name ?? sub,
+      name: d.display_name,
       ...(icon ? { icon } : {}),
       ...(banner ? { banner } : {}),
       ...(typeof d.description === "string" && d.description
@@ -575,8 +576,8 @@ const postTypes = (d: any): { postTypes?: PostTypes } => {
 async function fetchSubscriptions(): Promise<Community[]> {
   const found = new Map<string, Community>();
   let after: string | null = null;
-  // Reddit pages at 100; stop at 1,000 communities.
-  for (let page = 0; page < 10; page++) {
+  const cursors = new Set<string>();
+  for (;;) {
     const data = await json(
       "/subreddits/mine/subscriber.json" + query({ limit: 100, after }),
     );
@@ -589,6 +590,9 @@ async function fetchSubscriptions(): Promise<Community[]> {
     }
     after = typeof data.data.after === "string" ? data.data.after : null;
     if (!after) break;
+    if (cursors.has(after) || !children.length)
+      throw new ApiFailure("Reddit returned an incomplete subscription list. Try again.");
+    cursors.add(after);
   }
   return [...found.values()].sort((a, b) =>
     a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),

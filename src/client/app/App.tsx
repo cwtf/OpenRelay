@@ -39,6 +39,8 @@ import { recentCommunities } from "../lib/site";
 import { ensureAccount, useAccount } from "../lib/account";
 import { syncMutesOnOpen } from "../lib/muted";
 import { ensureSubscriptions } from "../lib/subscriptions";
+import { FOR_YOU } from "../lib/recommendations";
+import { preferences } from "../lib/personalFeed";
 import { offlineMode } from "../lib/offline";
 import { loadOfflineIndex } from "../lib/offlineStore";
 import { FeedScreen } from "../screens/FeedScreen";
@@ -295,7 +297,10 @@ const Reader = ({ init }: { init: InitResponse }) => {
     [init],
   );
   /** The base feed's community; links open others as screens over it. */
-  const [base, setBase] = useState(init.subreddit);
+  const accountName = useAccount()?.name;
+  const [base, setBase] = useState(() =>
+    !offlineMode && init.subreddit === "Home" && !entryRoute.postId && entryRoute.query === undefined &&
+    preferences(accountName ?? "").startup ? FOR_YOU : init.subreddit);
   const [sort, setSort] = useState<FeedSort>(init.defaultSort);
   const [timeframe, setTimeframe] = useState<Timeframe>(entryRoute.timeframe);
   const [stack, setStack] = useState<Entry[]>(initialStack);
@@ -318,6 +323,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
   const detailRef = useRef(detail);
   const dualRef = useRef(panes.dual);
   const [chatOpen, setChatOpen] = useState(false);
+  const [personalizeRequest, setPersonalizeRequest] = useState(0);
   const chatThread = useRef<ActiveThread | null>(null);
   const chatPage = useRef<ChatPageRef["current"]>(null);
   const overlayRef = useRef({ sheet, viewer, drawer, expanded, chatOpen });
@@ -586,7 +592,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
         return;
       }
       // Reddit's recent communities are Reddit's own.
-      if (!isLemmyName(name) && name.toLowerCase() !== init.subreddit.toLowerCase())
+      if (name !== FOR_YOU && !isLemmyName(name) && name.toLowerCase() !== init.subreddit.toLowerCase())
         recentCommunities.add(name);
       push({ kind: "community", sub: name });
     },
@@ -608,7 +614,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
       // The feed on top shows the other community in place, as Relay's
       // title sheet does; back still leads where it did before.
       setExpanded(false);
-      if (name.toLowerCase() !== init.subreddit.toLowerCase())
+      if (name !== FOR_YOU && name.toLowerCase() !== init.subreddit.toLowerCase())
         recentCommunities.add(name);
       if (!top) {
         setBase(name);
@@ -718,7 +724,8 @@ const Reader = ({ init }: { init: InitResponse }) => {
       openPost,
       openCommunity,
       switchCommunity,
-      openSearch: () => push({ kind: "search", sub: current }),
+      personalize: () => { setPersonalizeRequest(n => n + 1); setChatOpen(true); },
+      openSearch: () => push({ kind: "search", sub: current === FOR_YOU ? "Home" : current }),
       back,
       openLink,
       openProfile: (user) => {
@@ -761,7 +768,6 @@ const Reader = ({ init }: { init: InitResponse }) => {
   );
 
   // Muted communities follow the account's Reddit list: synced once per account per open.
-  const accountName = useAccount()?.name;
   useEffect(() => {
     if (!offlineMode) syncMutesOnOpen();
   }, [accountName]);
@@ -920,7 +926,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
             <Icon name={expanded ? "chevronRight" : "chevronLeft"} size={18} />
           </button>
         ) : null}
-        <AIChat open={chatOpen} setOpen={setChatOpen} thread={chatThread} postId={postId}
+        <AIChat open={chatOpen} setOpen={setChatOpen} thread={chatThread} postId={postId} personalizeRequest={personalizeRequest}
           page={chatPage} pageKey={activeScreen?.key ?? base}
           listing={!offlineMode && (!activeScreen || ["community", "search", "profile"].includes(activeScreen.route.kind))}
           hidden={!!(drawer || sheet || viewer)} />

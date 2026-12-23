@@ -47,6 +47,7 @@ export type Nav = {
   openCommunity: (name: string) => void;
   /** Shows another community in the feed on top, in place (the title sheet). */
   switchCommunity: (name: string) => void;
+  personalize: () => void;
   openSearch: () => void;
   /** Account screens, after Relay's drawer destinations. */
   openProfile: (user: string) => void;

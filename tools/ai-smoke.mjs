@@ -48,6 +48,12 @@ try {
       }
       calls.push({ url, headers: await request.allHeaders(), body: request.postDataJSON() });
       const system = calls.at(-1).body.instructions;
+      if (system.startsWith("Recommend Reddit communities")) {
+        const text = JSON.stringify({ topics: ["battery"], boost: ["test"], mix: "Balanced",
+          picks: ["test", "solar", "Solar", "private", "https://example.org"].map(name =>
+            ({ name, reason: "Related to r/test" })) });
+        return route.fulfill({ json: { output: [{ content: [{ type: "output_text", text }] }] } });
+      }
       if (system.includes("Correct spelling, grammar")) return route.fulfill({ status: 429 });
       if (system.includes("Make the draft more concise")) await heldSuggestion.promise;
       if (calls.at(-1).body.input[0].content.includes("Research u/test_op")) {
@@ -76,9 +82,31 @@ try {
         calls.length === 2 ? "[0]" : "There was a conflicting report [3].";
       return route.fulfill({ json: { output: [{ content: [{ type: "output_text", text }] }] } });
     }
-    if (url.host === "www.reddit.com" && request.method() === "POST") writes.push(url.pathname);
+    if (url.host === "www.reddit.com" && request.method() === "POST") {
+      writes.push(url.pathname);
+      if (url.pathname === "/api/subscribe") {
+        const params = new URLSearchParams(request.postData());
+        assert.equal(params.get("action"), "sub");
+        assert.equal(params.get("sr_name"), "solar");
+        return route.fulfill({ json: { json: { errors: [] } } });
+      }
+    }
     if (url.host !== "www.reddit.com" || request.method() !== "GET") return route.abort();
     if (url.pathname.endsWith(".json")) {
+      if (url.pathname === "/subreddits/mine/subscriber.json") {
+        const page = Number(url.searchParams.get("after")?.slice(3) || 0);
+        const json = listing([{ kind: "t5", data: { display_name: page ? "test" + page : "test" } }]);
+        if (page < 10) json.data.after = "t5_" + (page + 1);
+        return route.fulfill({ json });
+      }
+      if (url.pathname === "/r/solar/about.json") return route.fulfill({ json: { data: {
+        display_name: "solar", subscribers: 1234, user_is_subscriber: false,
+      } } });
+      if (url.pathname === "/r/private/about.json") return route.fulfill({ status: 404 });
+      if (url.pathname.startsWith("/r/solar/")) return route.fulfill({ json: listing([{ kind: "t3", data: {
+        ...post, id: "abc124", name: "t3_abc124", subreddit: "solar", title: "A solar battery guide",
+        permalink: "/r/solar/comments/abc124/guide/",
+      } }]) });
       if (url.pathname === "/user/test_op/about.json") return route.fulfill({ json: { data: {
         name: "test_op", link_karma: 12, comment_karma: 8, subreddit: { public_description: "Battery enthusiast" },
       } } });
@@ -326,6 +354,67 @@ try {
     }
     if (name === "Home") {
       const click = name => feed.getByRole("button", { name, exact: true }).click();
+      const beforeAI = calls.length;
+      await click("New chat");
+      await click("Find new subreddits");
+      assert.match(await feed.getByLabel("Chat message").inputValue(), /all my subscriptions/);
+      assert.equal(await feed.getByRole("button", { name: "Send message" }).isDisabled(), true);
+      await feed.getByLabel("Recommendation style").selectOption("Hidden gems");
+      await feed.getByLabel(/Share my prompt/).check();
+      assert.equal(calls.length, beforeAI);
+      await click("Send message");
+      await feed.locator(".pick-name").waitFor();
+      assert.equal(await feed.locator(".ai-pick").count(), 1);
+      const payload = JSON.parse(calls.at(-1).body.input[0].content);
+      assert.deepEqual(Object.keys(payload), ["request", "style", "subscriptions"]);
+      assert.equal(payload.style, "Hidden gems");
+      assert.equal(payload.subscriptions.length, 11);
+      assert.ok(payload.subscriptions.includes("test10"));
+      await feed.locator(".pick-name").click();
+      await feed.locator(".pick-posts").getByText("A solar battery guide").waitFor();
+      await feedTab.screenshot({ path: resolve(out, "ai-recommendations.png") });
+      await click("Ask for other suggestions");
+      assert.equal(await feed.getByLabel(/Share my prompt/).isChecked(), false);
+      await click("Back to chat");
+      await click("Build a personalized Home feed");
+      await feed.getByLabel(/Share my prompt/).check();
+      await click("Send message");
+      await click("View For you");
+      await feed.locator(".feed-reason").getByText(/Discovery/).waitFor();
+      await feed.locator(".feed-reason").getByText(/Discovery/).click();
+      await feed.getByRole("button", { name: "More from r/solar" }).waitFor();
+      await feedTab.waitForTimeout(500); // Let the new feed rows finish entering before capture.
+      await feed.getByRole("button", { name: "More from r/solar" }).waitFor();
+      await feedTab.screenshot({ path: resolve(out, "ai-for-you.png") });
+      await click("Tune feed");
+      await click("Joined only");
+      await feed.locator(".feed-reason").getByText(/Discovery/).waitFor({ state: "detached" });
+      await feed.locator(".feed-reason").first().waitFor();
+      assert.equal(calls.length, beforeAI + 2);
+      assert.deepEqual(writes, []);
+      await click("Open AI chat");
+      await click("Join");
+      await feed.locator(".ai-pick").getByRole("button", { name: "Joined" }).waitFor();
+      assert.deepEqual(writes, ["/api/subscribe"]);
+      await click("Minimize AI chat");
+      await click("Refine with AI");
+      assert.equal(await feed.getByLabel(/Share my prompt/).isChecked(), false);
+      await click("Minimize AI chat");
+      await feed.locator(".appbar-title").first().click();
+      assert.deepEqual(await feed.locator(".subs-sheet-body .sub-row-main .label").evaluateAll(rows =>
+        rows.slice(0, 3).map(row => row.innerText.trim())), ["Home", "Popular", "For you"]);
+      await click("Home");
+      await feed.locator(".personal-header").waitFor({ state: "detached" });
+      await feed.locator(".has-sheet").waitFor({ state: "detached" });
+      await feed.locator(".appbar-title").first().click();
+      await click("For you");
+      await feed.locator(".personal-header").waitFor();
+      await feed.locator(".has-sheet").waitFor({ state: "detached" });
+      assert.equal(calls.length, beforeAI + 2);
+      await feed.locator(".appbar-title").first().click();
+      await click("Home");
+      await feed.locator(".has-sheet").waitFor({ state: "detached" });
+      await feed.locator(".ai-button").click();
       await click("Minimize AI chat");
       await click("Open menu");
       await feed.locator(".drawer-item", { hasText: "New Post" }).click();
@@ -352,7 +441,7 @@ try {
     }
   }
   await feedTab.close();
-  assert.deepEqual(writes, []);
+  assert.deepEqual(writes, ["/api/subscribe"]);
   await button("API settings").click();
   await button("Disconnect and forget key").click();
   await app.getByText("Set up AI chat").waitFor();

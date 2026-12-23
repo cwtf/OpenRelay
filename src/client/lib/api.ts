@@ -21,6 +21,7 @@ import {
 } from "./hybrid";
 import { readOfflineCopy, withOfflineMedia } from "./offlineStore";
 import { fullDate } from "./format";
+import { FOR_YOU } from "./recommendations";
 
 export { ApiFailure };
 export type {
@@ -42,8 +43,8 @@ export const site = {
   features: provider.features,
   // The hybrid feed's Lemmy names keep Lemmy's labels in the Reddit tab.
   communityLabel: (name: string): string =>
-    (isLemmyName(name) ? lemmyReader : provider).communityLabel(name),
-  isCommunity: provider.isCommunity,
+    name === FOR_YOU ? name : (isLemmyName(name) ? lemmyReader : provider).communityLabel(name),
+  isCommunity: (name: string) => name !== FOR_YOU && provider.isCommunity(name),
   validCommunityName: provider.validCommunityName,
   userLabel: (name: string): string =>
     (isLemmyName(name) ? lemmyReader : provider).userLabel(name),

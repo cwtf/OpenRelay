@@ -88,6 +88,14 @@ const subscribe = (listener: () => void) => {
 export const useSubscriptions = (): SubscriptionState =>
   useSyncExternalStore(subscribe, current);
 
+/** Never send a stale cache after a failed refresh or a change of Reddit account. */
+export async function confirmedSubscriptions() {
+  await refreshSubscriptions();
+  const result = current();
+  if (result.status !== "ready") throw new Error(result.error || "Sign in to Reddit and try again.");
+  return result.items.map(item => item.name);
+}
+
 // -- favourites (starred communities, shown first in the drawer)
 
 let favourites: string[] | null = null;
