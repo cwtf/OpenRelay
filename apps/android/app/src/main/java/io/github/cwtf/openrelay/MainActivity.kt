@@ -163,7 +163,12 @@ class MainActivity : ComponentActivity() {
     /** The file input waiting on the system picker; it's answered exactly once. */
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private val pickFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
+        // A multi-select picker can return even one photo in ClipData, which some WebViews ignore.
+        val uris = ActivityResultContracts.GetMultipleContents()
+            .parseResult(result.resultCode, result.data)
+            .filter { it.scheme == "content" }
+            .takeIf { it.isNotEmpty() }?.toTypedArray()
+        fileCallback?.onReceiveValue(uris)
         fileCallback = null
     }
     /** Answers the reader's `notifications.enable` once Android's prompt is answered. */
@@ -276,7 +281,7 @@ class MainActivity : ComponentActivity() {
                 resultMsg: Message,
             ): Boolean = isUserGesture && catchNewWindow(resultMsg)
 
-            // A file input (the reply composer's "Add image or GIF") opens the system picker.
+            // Keep the WebView's file types and single/multiple selection mode.
             override fun onShowFileChooser(
                 view: WebView,
                 callback: ValueCallback<Array<Uri>>,
