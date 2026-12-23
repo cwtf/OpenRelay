@@ -2,6 +2,10 @@
 // `currentColor` and scale cleanly at any density.
 
 const PATHS = {
+  ai: 'M10 4H8a6 6 0 0 0-6 6v3a6 6 0 0 0 3 5v4l5-3h4a6 6 0 0 0 6-6v-1M17 1c.7 4 1.6 5 5.5 5.5C18.6 7.1 17.7 8 17 12c-.7-4-1.6-4.9-5.5-5.5C15.4 6 16.3 5 17 1Z',
+  maximize: 'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',
+  restoreSize: 'M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4',
+  minimize: 'M5 12h14',
   menu: 'M4 7h16M4 12h16M4 17h16',
   back: 'M19 12H5M11 6l-6 6 6 6',
   search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM20 20l-4.8-4.8',

@@ -20,6 +20,8 @@
     "identity"
   ],
   "optional_host_permissions": [
+    "http://localhost/*",
+    "http://127.0.0.1/*",
     "https://i.redd.it/*",
     "https://preview.redd.it/*",
     "https://external-preview.redd.it/*",

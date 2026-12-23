@@ -339,8 +339,8 @@ function extensionCloud(api: ChromeApi | null): CloudAuth | undefined {
     if (!found) throw new Error("Sign-in is off");
     return found;
   };
-  const key = (provider: CloudProvider) => {
-    if (!CLOUD_PROVIDERS.includes(provider)) throw new Error("Not a storage service");
+  const key = (provider: CloudProvider | "ai") => {
+    if (provider !== "ai" && !CLOUD_PROVIDERS.includes(provider)) throw new Error("Not a storage service");
     return CLOUD_PREFIX + provider;
   };
   return {
@@ -391,6 +391,12 @@ function extensionHost(): ReaderHost {
   const cloud = extensionCloud(api);
   return {
     name: "extension",
+    allowAI: async (origin) => {
+      const url = new URL(origin);
+      if (!api?.permissions || (url.protocol !== "https:" &&
+        !(url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname)))) return false;
+      return api.permissions.request({ origins: [url.protocol + "//" + url.hostname + "/*"] });
+    },
     storage: extensionStorage(api),
     offline: extensionOffline(api),
     media: () => extensionMedia(api),

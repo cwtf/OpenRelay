@@ -43,6 +43,8 @@ import { offlineMode } from "../lib/offline";
 import { loadOfflineIndex } from "../lib/offlineStore";
 import { FeedScreen } from "../screens/FeedScreen";
 import { PostScreen } from "../screens/PostScreen";
+import { AIChat } from "../components/AIChat";
+import type { ActiveThread } from "../lib/ai";
 import { SearchScreen } from "../screens/SearchScreen";
 import { OfflineScreen } from "../screens/OfflineScreen";
 import { SavedMediaScreen } from "../screens/SavedMediaScreen";
@@ -313,12 +315,14 @@ const Reader = ({ init }: { init: InitResponse }) => {
   const stackRef = useRef(stack);
   const detailRef = useRef(detail);
   const dualRef = useRef(panes.dual);
-  const overlayRef = useRef({ sheet, viewer, drawer, expanded });
+  const [chatOpen, setChatOpen] = useState(false);
+  const chatThread = useRef<ActiveThread | null>(null);
+  const overlayRef = useRef({ sheet, viewer, drawer, expanded, chatOpen });
   useLayoutEffect(() => {
     stackRef.current = stack;
     detailRef.current = detail;
     dualRef.current = panes.dual;
-    overlayRef.current = { sheet, viewer, drawer, expanded };
+    overlayRef.current = { sheet, viewer, drawer, expanded, chatOpen };
   });
   const pushedStates = useRef(0);
   const pendingBack = useRef<number | null>(null);
@@ -410,6 +414,10 @@ const Reader = ({ init }: { init: InitResponse }) => {
       setDrawer(false);
       return true;
     }
+    if (overlays.chatOpen) {
+      setChatOpen(false);
+      return true;
+    }
     if (overlays.expanded) {
       setExpanded(false);
       return true;
@@ -444,6 +452,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
         overlays.viewer ||
         overlays.sheet ||
         overlays.drawer ||
+        overlays.chatOpen ||
         overlays.expanded
       ) {
         dismissTop();
@@ -465,6 +474,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
         overlays.viewer ||
         overlays.sheet ||
         overlays.drawer ||
+        overlays.chatOpen ||
         overlays.expanded ||
         detailRef.current ||
         stackRef.current.some((entry) => entry.phase !== "exiting");
@@ -783,6 +793,8 @@ const Reader = ({ init }: { init: InitResponse }) => {
   // pages, in the order they were opened, so moving a post between them keeps
   // it mounted and in place.
   const frames = detail ? [detail, ...stack].sort(bySeq) : stack;
+  const activeScreen = bothCovered ? live.at(-1) : detail ?? live.at(-1);
+  const postId = activeScreen?.route.kind === "post" ? activeScreen.route.id : undefined;
 
   return (
     <NavContext.Provider value={nav}>
@@ -848,6 +860,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
             >
               {entry.route.kind === "post" ? (
                 <PostScreen
+                  chatThread={entry === activeScreen ? chatThread : undefined}
                   postId={entry.route.id}
                   seed={entry.route.seed}
                   focus={entry.route.focus}
@@ -903,6 +916,8 @@ const Reader = ({ init }: { init: InitResponse }) => {
             <Icon name={expanded ? "chevronRight" : "chevronLeft"} size={18} />
           </button>
         ) : null}
+        <AIChat open={chatOpen} setOpen={setChatOpen} thread={chatThread} postId={postId}
+          hidden={!!(drawer || sheet || viewer)} />
         {drawer ? <Drawer onClosed={() => setDrawer(false)} /> : null}
         {sheet ? (
           <Fragment key={sheet.key}>

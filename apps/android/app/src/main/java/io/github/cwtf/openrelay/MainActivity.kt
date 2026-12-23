@@ -454,8 +454,22 @@ class MainActivity : ComponentActivity() {
      */
     private fun handleCloud(method: String, args: JSONObject, done: (Any?, Exception?) -> Unit) {
         if (method.startsWith("folder.")) return handleFolder(method, args, done)
-        val provider = { args.optString("provider").also { require(it in CLOUD_PROVIDERS) { "Not a storage service" } } }
+        val provider = { args.optString("provider").also { require(it == "ai" || it in CLOUD_PROVIDERS) { "Not a storage service" } } }
         when (method) {
+            "cloud.ai" -> network.execute {
+                try {
+                    val url = URL(args.getString("url"))
+                    val local = url.protocol == "http" && url.host in setOf("localhost", "127.0.0.1")
+                    require((local || url.protocol == "https") && url.userInfo == null &&
+                        url.query == null && url.ref == null &&
+                        listOf("/chat/completions", "/api/chat", "/v1/messages", "/v1/responses").any { url.path.endsWith(it) })
+                    val body = args.getString("body")
+                    require(body.length <= 512_000)
+                    done(postJson(url, args.getString("key"), body), null)
+                } catch (_: Exception) {
+                    done(null, Exception("AI request failed"))
+                }
+            }
             "cloud.redirect" -> done(CLOUD_REDIRECT, null)
             "cloud.signIn" -> {
                 if (!args.optBoolean("interactive")) return done(null, null)
@@ -612,14 +626,27 @@ class MainActivity : ComponentActivity() {
         val body = form.keys().asSequence().joinToString("&") { key ->
             "${Uri.encode(key)}=${Uri.encode(form.optString(key))}"
         }
-        val connection = URL(url).openConnection() as HttpURLConnection
+        return postJson(URL(url), null, body)
+    }
+
+    private fun postJson(url: URL, apiKey: String?, body: String): JSONObject {
+        val connection = url.openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
             connection.doOutput = true
             connection.connectTimeout = 15_000
-            connection.readTimeout = 20_000
+            connection.readTimeout = if (apiKey == null) 20_000 else 120_000
             connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            if (apiKey == null) {
+                connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            } else {
+                connection.instanceFollowRedirects = false
+                connection.setRequestProperty("Content-Type", "application/json")
+                if (url.toString() == "https://api.anthropic.com/v1/messages") {
+                    connection.setRequestProperty("x-api-key", apiKey)
+                    connection.setRequestProperty("anthropic-version", "2023-06-01")
+                } else if (apiKey.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer $apiKey")
+            }
             connection.outputStream.use { it.write(body.toByteArray()) }
             val status = connection.responseCode
             val text = (if (status < 400) connection.inputStream else connection.errorStream)

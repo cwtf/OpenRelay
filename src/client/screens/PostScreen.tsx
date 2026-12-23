@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -81,6 +82,7 @@ import {
   toast,
 } from "../lib/platform";
 import { readPosts } from "../lib/storage";
+import type { ActiveThread } from "../lib/ai";
 
 type Row =
   | {
@@ -172,6 +174,7 @@ const escapeRegExp = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 type PostScreenProps = {
+  chatThread?: React.Ref<ActiveThread | null>;
   postId: string;
   seed?: PostSummary | undefined;
   /** A `t1_` comment to show in context, scroll to and highlight. */
@@ -215,7 +218,7 @@ const archiveMessage = (error: unknown) =>
 const coveredTop = (scroller: HTMLElement) =>
   44 + (scroller.querySelector<HTMLElement>(".archive-restore")?.offsetHeight ?? 0);
 
-export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
+export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps) => {
   const nav = useNav();
   /** In the dual-pane layout, the post pane closes instead of going back. */
   const inPane = usePane() === "detail";
@@ -702,6 +705,14 @@ export const PostScreen = ({ postId, seed, focus }: PostScreenProps) => {
       return next;
     });
   };
+
+  useImperativeHandle<ActiveThread | null, ActiveThread | null>(chatThread, () => post && shownTree ? ({
+    post, comments: shownTree,
+    reveal: (id: string) => {
+      if (inTree(shownTree, id)) reveal(id);
+      else nav.openPost(post.id, id);
+    },
+  }) : null);
 
   const scrollToComment = useCallback((id: string) => {
     const scroller = scrollerRef.current;

@@ -172,11 +172,11 @@ export type CloudAuth = {
   signIn(url: string, interactive: boolean): Promise<string | null>;
   /** POSTs a form to one of `CLOUD_POST_URLS`; anything else is refused. */
   post(url: string, form: Record<string, string>): Promise<{ status: number; body: string }>;
-  /** Each service's tokens, as the reader wrote them (JSON text). */
+  /** Local credentials, separate from synced reader settings. */
   secrets: {
-    get(provider: CloudProvider): Promise<string | null>;
-    set(provider: CloudProvider, value: string): Promise<void>;
-    remove(provider: CloudProvider): Promise<void>;
+    get(provider: CloudProvider | "ai"): Promise<string | null>;
+    set(provider: CloudProvider | "ai", value: string): Promise<void>;
+    remove(provider: CloudProvider | "ai"): Promise<void>;
   };
 };
 
@@ -231,6 +231,9 @@ export type ReaderView = HostChannel & {
 };
 
 export type ReaderHost = {
+  /** Only the extension needs a per-origin grant. Native apps post outside the WebView. */
+  allowAI?(origin: string): Promise<boolean>;
+  postAI?(url: string, key: string, body: string): Promise<{ status: number; body: string }>;
   /** Shown in diagnostics only. */
   name: string;
   /**

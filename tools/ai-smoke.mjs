@@ -1,0 +1,125 @@
+// Real extension, isolated profile. No provider or Reddit traffic leaves the fixture.
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp } from "node:fs/promises";
+import { resolve } from "node:path";
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
+const out = resolve("test-results");
+await mkdir(out, { recursive: true });
+const profile = await mkdtemp(resolve(out, "chat-profile-"));
+const dist = resolve("dist");
+const context = await chromium.launchPersistentContext(profile, {
+  channel: "chromium", headless: true, executablePath: process.env.CHROMIUM_PATH || undefined,
+  args: ["--disable-extensions-except=" + dist, "--load-extension=" + dist],
+  viewport: { width: 1000, height: 780 },
+});
+const calls = [];
+const errors = [];
+const post = {
+  id: "abc123", name: "t3_abc123", title: "A battery question", author: "test_op", subreddit: "test",
+  permalink: "/r/test/comments/abc123/battery/", is_self: true, selftext: "My battery drains overnight.",
+  num_comments: 1, score: 22, created_utc: 1700000000,
+};
+const listing = children => ({ data: { children, after: null } });
+const posts = listing([{ kind: "t3", data: post }]);
+const related = listing([{ kind: "t3", data: {
+  ...post, name: "t3_alt456", id: "alt456", title: "Different result on LTE",
+  permalink: "/r/test/comments/alt456/other/", selftext: "My battery did not improve.",
+} }]);
+const queries = [];
+const comments = listing([{ kind: "t1", data: {
+  id: "c1", name: "t1_c1", parent_id: post.name, body: "I tried LTE overnight.", author: "reader",
+  permalink: post.permalink + "c1/", score: 5, created_utc: 1700000123, replies: "",
+} }]);
+try {
+  await context.route(/^https?:/, async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.host === "api.openai.com") {
+      calls.push({ url, headers: await request.allHeaders(), body: request.postDataJSON() });
+      const text = calls.length === 1 ? "One person tried LTE [2]." :
+        calls.length === 2 ? "[0]" : "There was a conflicting report [3].";
+      return route.fulfill({ json: { output: [{ content: [{ type: "output_text", text }] }] } });
+    }
+    if (url.host !== "www.reddit.com" || request.method() !== "GET") return route.abort();
+    if (url.pathname.endsWith(".json")) {
+      if (url.pathname === "/search.json") {
+        queries.push(url.searchParams.get("q"));
+        return route.fulfill({ json: related });
+      }
+      if (url.pathname.includes("/comments/alt456")) return route.fulfill({ json: [related, listing([])] });
+      const json = url.pathname.includes("/comments/") ? [posts, comments] :
+        url.pathname.includes("/api/me") ? { data: {} } : posts;
+      return route.fulfill({ json });
+    }
+    return route.fulfill({ contentType: "text/html", body: '<!doctype html><title>Test</title><shreddit-post id="t3_abc123" post-title="A battery question" author="test_op" subreddit-name="test" permalink="/r/test/comments/abc123/battery/"></shreddit-post>' });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(6500);
+  page.on("pageerror", err => errors.push(err.message));
+  const attached = page.waitForEvent("framenavigated", f => f.url().startsWith("chrome-extension:"));
+  await page.goto("https://www.reddit.com" + post.permalink);
+  const app = await attached;
+  const button = name => app.getByRole("button", { name, exact: true });
+  await app.getByText("I tried LTE overnight.", { exact: true }).waitFor();
+  const permissions = await context.newPage();
+  await permissions.goto("chrome://extensions/");
+  await permissions.evaluate(id => chrome.developerPrivate.addHostPermission(id, "https://api.openai.com/*"), new URL(app.url()).host);
+  await permissions.close();
+  const fab = app.locator(".ai-button");
+  const before = await fab.boundingBox();
+  await page.mouse.move(before.x + 20, before.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(before.x - 90, before.y - 80, { steps: 6 });
+  await page.mouse.up();
+  assert.equal(await app.locator("dialog[open]").count(), 0);
+  const after = await fab.boundingBox();
+  assert.ok(after.x < before.x - 80 && after.y < before.y - 70);
+  await fab.click();
+  await app.getByLabel("API key", { exact: true }).fill("fixture-key");
+  await page.screenshot({ path: resolve(out, "ai-setup.png") });
+  await button("Save and open chat").click();
+  const input = app.getByLabel("Chat message");
+  await input.fill("Who tried it?");
+  await button("Enter full screen").click();
+  assert.equal((await app.locator(".ai-panel").boundingBox()).width, 1000);
+  await button("Restore default size").click();
+  assert.equal(await input.inputValue(), "Who tried it?");
+  assert.equal(calls.length, 0);
+  await button("Send message").click();
+  await app.locator(".ai-source").waitFor();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url.pathname, "/v1/responses");
+  assert.equal(calls[0].headers.authorization, "Bearer fixture-key");
+  assert.ok(!calls[0].headers.cookie && !calls[0].headers.referer);
+  assert.match(calls[0].body.input[0].content, /I tried LTE overnight/);
+  await page.screenshot({ path: resolve(out, "ai-chat.png") });
+  await app.locator(".ai-source").click();
+  await app.locator('[data-cid="t1_c1"].is-focus').waitFor();
+  await page.setViewportSize({ width: 375, height: 730 });
+  await fab.click();
+  await button("Enter full screen").click();
+  await page.screenshot({ path: resolve(out, "ai-mobile.png") });
+  await page.keyboard.press("Escape");
+  await button("Enter full screen").waitFor();
+  assert.deepEqual(queries, []);
+  await app.getByLabel("Chat context").selectOption("search");
+  await app.getByLabel("Search terms").fill("LTE battery");
+  await input.fill("Do other people agree?");
+  await button("Send message").click();
+  await app.getByText("There was a conflicting report [3].").waitFor();
+  assert.deepEqual(queries, ["LTE battery"]);
+  assert.match(calls[2].body.input.at(-1).content, /did not improve/);
+  await app.locator(".ai-source").last().click();
+  await app.getByText("My battery did not improve.", { exact: true }).first().waitFor();
+  await fab.click();
+  await app.getByText("There was a conflicting report [3].").waitFor();
+  await button("API settings").click();
+  await button("Disconnect and forget key").click();
+  await app.getByText("Set up AI chat").waitFor();
+  assert.deepEqual(await app.evaluate(() => chrome.storage.local.get("openrelay-cloud:ai")), {});
+  assert.deepEqual(errors, []);
+  console.log("AI chat smoke passed");
+} finally {
+  await context.close();
+}

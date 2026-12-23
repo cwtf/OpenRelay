@@ -329,6 +329,7 @@ try {
   // A post and its comment tree, built from Lemmy's paths.
   await app.getByRole("button", { name: "Which distro for an old laptop?", exact: true }).first().click();
   await app.getByText("4 GB", { exact: true }).waitFor();
+  await app.getByRole("button", { name: "Expand all" }).click();
   await app.getByText("Nested reply").waitFor();
   // Lemmy's Markdown: a folded spoiler, and a community link on this instance.
   await app.locator("details.md-details summary", { hasText: "Full specs" }).waitFor();
@@ -433,6 +434,7 @@ try {
   const feedReadsBefore = feedReads();
   const writesBefore = lemmyWrites.length;
   await app.getByRole("button", { name: "Which distro for an old laptop?", exact: true }).first().click();
+  await app.getByRole("button", { name: "Expand all" }).click();
   await app.getByText("Nested reply").waitFor();
   assert.equal(page.url(), "https://www.reddit.com/");
   assert.ok(readerReads.some((r) => r.path.startsWith("/api/v3/post?id=101")));

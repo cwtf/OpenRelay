@@ -397,6 +397,34 @@ try {
     await page.evaluate(() => [typeof openRelayReaderHost, typeof openRelayPageHost, typeof openRelayToggle]),
     ["undefined", "undefined", "undefined"],
   );
+  // Exercise the native AI channel without making a provider request.
+  await electronApp.evaluate(() => {
+    globalThis.savedFetch = globalThis.fetch;
+    globalThis.fetch = async (url, options) => new Response(JSON.stringify({
+      url: url.href, auth: options.headers.Authorization, redirect: options.redirect,
+    }));
+  });
+  try {
+    const result = await app.evaluate(async () => {
+      const { postAI, cloud, storage } = openRelayReaderHost;
+      await cloud.secrets.set("ai", "fixture-key");
+      const key = await cloud.secrets.get("ai");
+      await cloud.secrets.remove("ai");
+      const response = await postAI("https://example.org/v1/chat/completions", key, "{}");
+      const rejected = await postAI("http://example.org/v1/chat/completions", key, "{}").then(() => false, () => true);
+      return [JSON.parse(response.body), rejected, await cloud.secrets.get("ai"),
+        JSON.stringify(await storage.getAll()).includes("fixture-key")];
+    });
+    assert.deepEqual(result, [
+      { url: "https://example.org/v1/chat/completions", auth: "Bearer fixture-key", redirect: "error" },
+      true, null, false,
+    ]);
+  } finally {
+    await electronApp.evaluate(() => {
+      globalThis.fetch = globalThis.savedFetch;
+      delete globalThis.savedFetch;
+    });
+  }
   // The bridge's messages arrive with the reader's exact origin.
   await page.evaluate(() => {
     window.readerMessages = [];
@@ -407,7 +435,7 @@ try {
   await app.getByRole("button", { name: post.title, exact: true }).click();
   await app
     .getByText("An actual nested comment fixture", { exact: true })
-    .waitFor();
+    .click(); // Top-level threads start collapsed, as in the extension.
   await app.getByText("A nested reply", { exact: true }).waitFor();
   await app.locator(".screen.is-entering").waitFor({ state: "detached" });
   // A 1280px window is Relay's dual pane: the post opens beside the feed

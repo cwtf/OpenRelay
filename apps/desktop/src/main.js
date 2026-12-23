@@ -400,7 +400,7 @@ const cloudPath = () => join(app.getPath("userData"), "openrelay-cloud.json");
 let cloudSignIn = null;
 
 const cloudProvider = (provider) => {
-  if (!CLOUD_PROVIDERS.has(provider)) throw new Error("Not a storage service");
+  if (provider !== "ai" && !CLOUD_PROVIDERS.has(provider)) throw new Error("Not a storage service");
   return provider;
 };
 const loadCloud = () =>
@@ -476,6 +476,26 @@ ipcMain.handle("openrelay:cloud-post", async (event, url, form) => {
     credentials: "omit",
   });
   return { status: response.status, body: await response.text() };
+});
+
+// Only JSON model requests from the reader. Node fetch has no Electron session cookies.
+ipcMain.handle("openrelay:ai-post", async (event, value, key, body) => {
+  readerFrame(event);
+  const url = new URL(value);
+  const local = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
+  if ((!local && url.protocol !== "https:") || url.username || url.password ||
+      !/\/(chat\/completions|api\/chat|v1\/messages|v1\/responses)$/.test(url.pathname) ||
+      url.search || url.hash || typeof key !== "string" || typeof body !== "string" || body.length > 512_000)
+    throw new Error("Invalid AI request");
+  const headers = { "Content-Type": "application/json" };
+  if (url.href === "https://api.anthropic.com/v1/messages") {
+    headers["x-api-key"] = key;
+    headers["anthropic-version"] = "2023-06-01";
+  } else if (key) headers.Authorization = "Bearer " + key;
+  const response = await fetch(url, {
+    method: "POST", headers, body, redirect: "error", signal: AbortSignal.timeout(120_000),
+  });
+  return { status: response.status, body: response.ok ? await response.text() : "" };
 });
 
 // Encrypted with the system's keychain when it has one.

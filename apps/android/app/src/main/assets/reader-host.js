@@ -70,6 +70,7 @@
   };
   globalThis.openRelayReaderHost = Object.freeze({
     name: "android",
+    postAI: (url, key, body) => call("cloud.ai", { url, key, body }),
     // Other sites' links open in a Custom Tab unless the reader's
     // `linksInApp` pref is off; the app reads it from storage.
     inAppLinks: true,
