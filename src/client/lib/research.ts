@@ -1,6 +1,8 @@
 import { TransientAIError, type Complete, type Research, type Source, type Thread, type Turn } from "./ai.ts";
 import { FEED_SORTS, TIMEFRAMES, type CommentNode, type FeedResponse } from "../../shared/api.ts";
 import { postRow, type ChatPage, type Feed, type PageRow } from "./chatPage.ts";
+import { activityText, profileAction, profileInstructions, profileRows, profileText,
+  type History, type ProfileAction, type ProfileAPI } from "./profileTools.ts";
 
 export const defaults = {
   rounds: 5, seconds: 180, tokens: 60000, usd: 0, rate: 0,
@@ -9,15 +11,17 @@ export const defaults = {
 export type Limits = typeof defaults;
 type Candidate = { id: string; title: string; read?: boolean };
 type Excerpt = Source & { text: string; op?: boolean; date?: number; community?: string; score?: number;
-  comments?: number; parentId?: string; moreReplies?: boolean; listing?: boolean; feed?: string };
+  comments?: number; parentId?: string; moreReplies?: boolean; listing?: boolean; feed?: string; user?: string };
 export type Session = {
   question: string; candidates: Candidate[]; excerpts: Excerpt[]; searches: string[];
   rounds: number; tokens: number; cost: number; trace: string[]; notes: string[];
   searchAttempts: number; readAttempts: number;
   page?: ChatPage; feeds?: Feed[]; pageChecked?: boolean; threadTitle?: string;
+  histories?: History[];
   phase: "Scout" | "Skeptic" | "Writer" | "Reviewer"; draft?: string; result?: Turn;
 };
 type Tools = Pick<Research, "search" | "read"> & {
+  profiles?: ProfileAPI;
   model(id: string, signal: AbortSignal, output: number): Complete;
   checkpoint(state: Session): void;
   feed(feed: Feed): Promise<FeedResponse>;
@@ -80,12 +84,13 @@ function context(state: Session, planning: boolean) {
     const parent = e.parentId ? state.excerpts.findIndex(p => p.post === e.post && p.comment === e.parentId) + 1 : 0;
     return { label: i + 1, discussion: posts.get(e.post), title: e.comment && !e.listing ? undefined : e.title,
       feed: e.feed, candidate: planning && e.listing ? state.candidates.findIndex(c => c.id === e.post) : undefined,
-      text: e.text.slice(0, size), op: e.op, date: e.date, community: e.community, score: e.score, comments: e.comments,
+      user: e.user, text: e.profile ? e.text : e.text.slice(0, size), op: e.op, date: e.date, community: e.community, score: e.score, comments: e.comments,
       comment: e.comment ? true : undefined, parent: parent || undefined, moreReplies: e.moreReplies };
   });
 }
 
 type Action =
+  | { tool: "profile"; action: ProfileAction }
   | { tool: "search"; query: string }
   | { tool: "read_thread"; index: number }
   | { tool: "browse_feed"; feed: Feed }
@@ -128,7 +133,10 @@ function validate(a: Record<string, unknown>, state: Session): Action | null {
     case "get_current_page":
     case "finish":
       return { tool };
-    default: return null;
+    default: {
+      const action = profileAction(a, state.histories);
+      return action ? { tool: "profile", action } : null;
+    }
   }
 }
 
@@ -156,17 +164,36 @@ const planner = rules + 'Return JSON only {"note":"brief evidence gaps","actions
   'Use {"tool":"expand_comments","label":2} for replies to a comment or get_comment_context with its label for surrounding comments. ' +
   'Use {"tool":"finish"} alone when done. Read evidence before finishing. Avoid duplicate queries. Never include personal information in queries.';
 
-function addRows(state: Session, rows: PageRow[], feed?: string) {
+function addRows(state: Session, rows: PageRow[], feed?: string, user?: string) {
   let remaining = 100 - state.excerpts.filter(e => e.listing).length;
   for (const row of rows) {
-    if (remaining <= 0) break;
-    if (state.excerpts.some(e => e.post === row.post && e.comment === row.comment)) continue;
+    const existing = state.excerpts.find(e => e.post === row.post && e.comment === row.comment);
+    if (existing) {
+      if (user && existing.author.toLowerCase() === user.toLowerCase()) {
+        existing.user = user;
+        existing.community ??= row.community;
+        existing.score ??= row.score;
+      }
+      continue;
+    }
+    if (remaining <= 0) continue;
     remaining--;
-    state.excerpts.push({ ...row, listing: true, feed });
+    state.excerpts.push({ ...row, listing: true, feed,
+      user: user && row.author.toLowerCase() === user.toLowerCase() ? user : undefined });
     if (!state.candidates.some(c => c.id === row.post))
       state.candidates.push({ id: row.post, title: row.title.slice(0, 160) });
   }
 }
+
+function profileEvidence(state: Session, user: string, kind: "profile" | "stats", text: string) {
+  const post = kind + ":" + user.toLowerCase();
+  const existing = state.excerpts.find(e => e.profile && e.post === post);
+  if (existing) existing.text = text;
+  else state.excerpts.push({ post, profile: user, author: user, title: "u/" + user + " " + kind, text });
+}
+
+const activity = (state: Session, user: string) =>
+  state.excerpts.filter(e => e.user?.toLowerCase() === user.toLowerCase());
 
 function pageInfo(state: Session) {
   if (state.page) return { ...state.page.info, loaded: state.page.total, visible: state.page.rows.filter(r => r.visible).length };
@@ -175,6 +202,7 @@ function pageInfo(state: Session) {
 
 async function execute(state: Session, actions: Action[], tools: Tools, signal: AbortSignal, log: (s: string) => void) {
   // Apply completed reads in request order so labels stay stable across parallel calls.
+  const stats = new Set(state.excerpts.filter(e => e.profile && e.post.startsWith("stats:")).map(e => e.author));
   const results = await Promise.all(actions.map(async a => {
     signal.throwIfAborted();
     if (a.tool === "finish") return;
@@ -185,7 +213,52 @@ async function execute(state: Session, actions: Action[], tools: Tools, signal: 
     }
     if (a.tool === "get_loaded_posts" || a.tool === "get_visible_posts") {
       const rows = state.page!.rows.filter(r => a.tool === "get_loaded_posts" || r.visible).slice(0, 100);
-      return () => { addRows(state, rows, state.page?.feed?.sub); log(a.tool + " · " + rows.length + " cards"); };
+      const info = state.page!.info;
+      return () => {
+        addRows(state, rows, state.page?.feed?.sub, info.kind === "profile" ? info.name : undefined);
+        log(a.tool + " · " + rows.length + " cards");
+      };
+    }
+    if (a.tool === "profile") {
+      if (!tools.profiles) return log("Profile tools require Reddit");
+      const action = a.action;
+      const { user } = action;
+      if (action.kind === "stats") {
+        stats.add(user);
+        if (activity(state, user).length || actions.some(other => other.tool === "profile" &&
+            other.action.kind === "history" && other.action.user.toLowerCase() === user.toLowerCase())) return;
+      }
+      const request: History = action.kind === "history" ? action.request :
+        { user, section: "overview", sort: "new", timeframe: "all", after: null };
+      const label = "u/" + user + " · " + (action.kind === "about" ? "public profile" :
+        request.section === "search" ? request.scope + " search · " + request.query : request.section + " · " + request.sort) +
+        (request.after ? " · next page" : "");
+      if (action.kind === "about") {
+        if (state.readAttempts >= 9) return log("Read limit reached");
+        state.readAttempts++;
+      } else {
+        if (state.searchAttempts >= 5) return log("Listing limit reached");
+        state.searchAttempts++;
+      }
+      log(label);
+      try {
+        if (action.kind === "about") {
+          const text = profileText(user, await tools.profiles.about(user));
+          return () => profileEvidence(state, user, "profile", text);
+        }
+        const page = await tools.profiles.history(request);
+        const rows = profileRows(user, page);
+        return () => {
+          if (action.kind !== "history" || action.index === undefined) (state.histories ??= []).push(request);
+          request.after = page.after === request.after ? null : page.after;
+          addRows(state, rows, undefined, user);
+          log("u/" + user + " · " + activity(state, user).length + " unique items" + (page.notice ? " · partial results" : ""));
+        };
+      } catch {
+        signal.throwIfAborted();
+        log("Failed · " + label);
+        return;
+      }
     }
     const listing = a.tool === "search" || a.tool === "browse_feed" || a.tool === "load_more_posts";
     if (listing ? state.searchAttempts >= 5 : state.readAttempts >= 9) return log("Tool limit reached · " + a.tool);
@@ -241,6 +314,13 @@ async function execute(state: Session, actions: Action[], tools: Tools, signal: 
   }));
   signal.throwIfAborted();
   for (const apply of results) apply?.();
+  for (const user of stats) {
+    const rows = activity(state, user);
+    const text = activityText(user, rows);
+    if (state.excerpts.some(e => e.post === "stats:" + user.toLowerCase() && e.text === text)) continue;
+    if (rows.length) profileEvidence(state, user, "stats", text);
+    log("Activity sample · u/" + user + " · " + rows.length + " items");
+  }
 }
 
 function parseJSON(raw: string) {
@@ -304,11 +384,12 @@ export async function runResearch(state: Session, limits: Limits, tools: Tools, 
     if (state.rounds >= rounds || (state.searchAttempts >= 5 && state.readAttempts >= 9)) break;
     const role = state.phase === "Scout" ? "Find relevant first-hand evidence. " :
       "Independently seek counterexamples, newer reports and missing perspectives. ";
-    const raw = await call(role + planner, {
+    const raw = await call(role + planner + (tools.profiles ? profileInstructions : ""), {
       question, searches: state.searches, notes: state.notes.slice(-4), recentActivity: state.trace.slice(-6),
       searchesLeft: 5 - state.searchAttempts, readsLeft: 9 - state.readAttempts,
       page: state.pageChecked ? pageInfo(state) : { kind: pageInfo(state).kind, listingShared: !!state.page },
       feeds: state.feeds?.map(({ sub, sort, timeframe, after }, index) => ({ index, sub, sort, timeframe, more: !!after })),
+      histories: state.histories?.map(({ after, ...request }, index) => ({ index, ...request, more: !!after })),
       candidates: state.candidates.flatMap(({ id, title, read }, index) =>
         read || state.excerpts.some(e => e.post === id && e.listing) ? [] : [{ index, title }]),
       evidence: context(state, true), roundsLeft: rounds - state.rounds,
@@ -331,7 +412,11 @@ export async function runResearch(state: Session, limits: Limits, tools: Tools, 
   if (!state.draft) {
     state.phase = "Writer";
     state.draft = (await call(rules + "Answer from these excerpts only. Cite every claim with [label] using actual numbers. " +
-      "Distinguish conflicting reports and acknowledge sampling limitations.", { question, page: pageInfo(state), evidence }, 2048)).slice(0, 10000);
+      "Distinguish conflicting reports and acknowledge sampling limitations. For profiles, attribute only the user's own text to them, " +
+      "never a parent post's title or other people's replies. Report the scope of the sample.", {
+        question, page: pageInfo(state), evidence,
+        histories: state.histories?.map(({ after, ...request }) => ({ ...request, more: !!after })),
+      }, 2048)).slice(0, 10000);
     state.phase = "Reviewer";
     tools.checkpoint(state);
   }
@@ -350,8 +435,8 @@ export async function runResearch(state: Session, limits: Limits, tools: Tools, 
     if (!record || typeof item.claim !== "string" || !item.claim.trim() || /\[\d+\]/.test(item.claim) ||
         typeof item.quote !== "string" || item.quote.trim().length < 8 ||
         !(record.text.includes(item.quote) || record.title?.includes(item.quote))) continue;
-    const { post, author, title, comment } = state.excerpts[record.label - 1]!;
-    sources.set(record.label, { post, author, title, comment, quote: item.quote, number: record.label });
+    const { post, author, title, comment, profile } = state.excerpts[record.label - 1]!;
+    sources.set(record.label, { post, author, title, comment, profile, quote: item.quote, number: record.label });
     lines.push(item.claim.trim() + " [" + record.label + "]");
   }
   if (!lines.length) throw new Error("Review found no verifiable quotes. Resume to repeat the review.");

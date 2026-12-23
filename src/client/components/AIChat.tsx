@@ -9,7 +9,9 @@ import {
   askAI, completion, endpoint, listModels, providers, savedConfig,
   type ActiveThread, type AIConfig, type Source, type Turn,
 } from "../lib/ai";
-import { fetchContext, fetchFeed, fetchPostToSave, fetchReplies, fetchSearch, site } from "../lib/api";
+import { fetchContext, fetchFeed, fetchPostToSave, fetchReplies, fetchSearch, fetchUserAbout, fetchUserListing, site } from "../lib/api";
+import { searchProfile } from "../lib/profileSearch";
+import { emptyQuery } from "../../providers/commentQuery";
 import { summarizePage, type ChatPageRef } from "../lib/chatPage";
 import { mutedCommunities } from "../lib/muted";
 import { mutedSet, hidesPost } from "../lib/muteState";
@@ -340,6 +342,13 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
         return runResearch(run.state, limits, {
           model: (model, signal, output) => completion(host, { ...config, model: model || config.model }, signal, output),
           search: lookup, read: id => fetchPostToSave(id, "top", 80), checkpoint,
+          profiles: site.name === "Reddit" ? {
+            about: fetchUserAbout,
+            history: request => request.section === "search"
+              ? searchProfile(request.user, { ...emptyQuery(), all: request.query.split(" ") },
+                  request.scope, request.sort, request.after)
+              : fetchUserListing(request.user, request.section, request.sort, request.timeframe, request.after),
+          } : undefined,
           feed: async ({ sub, sort, timeframe, after }) => {
             const name = site.name === "Lemmy" && sub === "all" ? "All" : sub;
             if (site.isCommunity(name) && !site.validCommunityName(name) && name !== run.state.page?.feed?.sub)
@@ -378,6 +387,7 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
 
   function cite(source: Source) {
     minimize();
+    if (source.profile) return nav.openProfile(source.profile);
     if (thread.current?.post.id === source.post) {
       if (source.comment) thread.current.reveal(source.comment);
     } else nav.openPost(source.post, source.comment);
@@ -444,7 +454,7 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
               {turn.trace && <Trace entries={turn.trace} />}
               {turn.sources.map(source => <button key={source.number} className="ai-source" onClick={() => cite(source)}>
                 <Icon name="link" size={16} />
-                <span>[{source.number}] {source.author} · {source.comment ? "View comment" : "View post"}
+                <span>[{source.number}] {source.author} · {source.profile ? "View profile" : source.comment ? "View comment" : "View post"}
                   <small>{source.quote || source.title}</small>
                 </span>
               </button>)}
@@ -498,7 +508,8 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
             </div>
             <small>{mode === "page" ? "Shares page details and " + (onlyVisible ? "visible" : "up to 100 loaded") +
               " titles and excerpts with " + config.provider + ". No extra browsing." :
-              mode === "deep" ? "AI searches and browses " + site.name + ". Shares feed and discussion excerpts" +
+              mode === "deep" ? "AI searches and browses " + site.name + ". Shares " +
+              (site.name === "Reddit" ? "public profiles, activity, " : "") + "feed and discussion excerpts" +
               (postId && !resume ? " including this thread" : "") + " with " + config.provider + " over multiple calls." :
               mode === "search" ? "Searches " + site.name + ". Shares result titles and up to 3 related threads" + (postId ? " plus this thread" : "") + " with " + config.provider + "." :
               mode === "thread" ? "Shares post and loaded replies with " + config.provider + "." : "Sends recent chat to " + config.provider + "."}</small>

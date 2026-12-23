@@ -41,7 +41,7 @@ export const providers: Provider[] = [
 export type AIConfig = { provider: string; base: string; model: string; key: string };
 export type Thread = { post: PostDetail; comments: CommentNode[] };
 export type ActiveThread = Thread & { reveal(id: string): void };
-export type Source = { post: string; comment?: string; author: string; title: string; quote?: string };
+export type Source = { post: string; comment?: string; profile?: string; author: string; title: string; quote?: string };
 export type Turn = { question: string; answer: string; sources: (Source & { number: number })[]; trace?: string[] };
 
 export function endpoint(config: AIConfig, listing = false) {

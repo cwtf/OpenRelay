@@ -1,4 +1,4 @@
-import type { FeedSort, ListingItem, PostSummary, Timeframe } from "../../shared/api.ts";
+import type { FeedSort, ListingComment, ListingItem, PostSummary, Timeframe } from "../../shared/api.ts";
 import { citedTurn, type Complete, type Source } from "./ai.ts";
 
 export type Feed = { sub: string; sort: FeedSort; timeframe: Timeframe; after: string | null };
@@ -19,6 +19,12 @@ export function postRow(post: PostSummary): PageRow {
     score: post.scoreHidden ? undefined : post.score, comments: post.comments };
 }
 
+export function commentRow(c: ListingComment): PageRow {
+  return { post: c.postId, comment: c.id, title: c.postTitle.slice(0, 300), author: c.author,
+    text: c.body.slice(0, 300), community: c.subreddit, date: c.createdAt,
+    score: c.scoreHidden ? undefined : c.score };
+}
+
 // Use the screen's typed data, never scrape text from private UI or covered screens.
 export function snapshot(root: HTMLElement | null, info: ChatPage["info"], items: PostSummary[] | ListingItem[], feed?: Feed): ChatPage | null {
   if (!root) return null;
@@ -35,15 +41,12 @@ export function snapshot(root: HTMLElement | null, info: ChatPage["info"], items
   for (const item of items) {
     if ("type" in item && item.type === "comment") {
       const c = item.comment;
+      if (info.kind === "profile" && (c.privateCommunity || /^\[(deleted|removed)\]$/i.test(c.body.trim()))) continue;
       const onScreen = visible.has(c.id);
-      if (total++ < 100 || onScreen) rows.push({
-        post: c.postId, comment: c.id, title: c.postTitle.slice(0, 300), author: c.author,
-        text: c.body.slice(0, 300), community: c.subreddit, date: c.createdAt,
-        score: c.scoreHidden ? undefined : c.score, visible: onScreen,
-      });
+      if (total++ < 100 || onScreen) rows.push({ ...commentRow(c), visible: onScreen });
     } else {
       const post = "type" in item ? item.post : item;
-      if (post.removed) continue;
+      if (post.removed || (info.kind === "profile" && post.privateCommunity)) continue;
       const onScreen = visible.has(post.id);
       if (total++ < 100 || onScreen) rows.push({ ...postRow(post), visible: onScreen });
     }

@@ -45,6 +45,15 @@ try {
       }
       calls.push({ url, headers: await request.allHeaders(), body: request.postDataJSON() });
       const system = calls.at(-1).body.instructions;
+      if (calls.at(-1).body.input[0].content.includes("Research u/test_op")) {
+        const text = system.startsWith("Find relevant") ? JSON.stringify({ actions: [
+          { tool: "get_user_profile", user: "test_op" }, { tool: "get_user_overview", user: "test_op" },
+          { tool: "get_user_activity_stats", user: "test_op" },
+        ] }) : system.includes("Audit each claim") ? JSON.stringify({ findings: [
+          { claim: "The profile mentions batteries.", label: 1, quote: "Battery enthusiast" },
+        ] }) : system.startsWith("Independently") ? '{"actions":[{"tool":"finish"}]}' : "Batteries [1]";
+        return route.fulfill({ json: { output: [{ content: [{ type: "output_text", text }] }] } });
+      }
       const text = system.startsWith("Summarize only") ? "Battery overview [1]" :
         system.startsWith("Find relevant") ? '{"actions":[{"tool":"search","query":"overnight battery"}]}' :
         system.startsWith("Independently") ? '{"actions":[{"tool":"read","index":0}]}' :
@@ -59,6 +68,9 @@ try {
     }
     if (url.host !== "www.reddit.com" || request.method() !== "GET") return route.abort();
     if (url.pathname.endsWith(".json")) {
+      if (url.pathname === "/user/test_op/about.json") return route.fulfill({ json: { data: {
+        name: "test_op", link_karma: 12, comment_karma: 8, subreddit: { public_description: "Battery enthusiast" },
+      } } });
       if (/\/(hot|new|top|comments|search)\b/.test(url.pathname)) listingRequests++;
       if (url.pathname === "/search.json") {
         queries.push(url.searchParams.get("q"));
@@ -212,6 +224,18 @@ try {
     assert.equal(input.records[0].title, post.title);
     assert.equal(listingRequests, before);
     assert.equal(await feed.locator(".ai-source").count(), 1);
+    if (name === "test") {
+      await feed.getByLabel("Chat context").selectOption("deep");
+      await feed.getByLabel("Chat message").fill("Research u/test_op");
+      await feed.getByRole("button", { name: "Send message" }).click();
+      await feed.getByText("The profile mentions batteries. [1]").waitFor();
+      const evidence = JSON.parse(calls.at(-1).body.input[0].content).evidence;
+      assert.match(evidence[0].text, /Post karma 12/);
+      assert.equal(evidence[1].user, "test_op");
+      assert.match(evidence[2].text, /Retrieved sample/);
+      await feed.getByText(/View profile/).last().click();
+      await feed.locator(".profile-name").getByText("test_op").waitFor();
+    }
   }
   await feedTab.close();
   await button("API settings").click();

@@ -225,3 +225,68 @@ test("page summaries restrict rows to the viewport even below the loaded sample 
   assert.equal(inputs[1].records.length, 100);
   assert.equal(inputs[1].loaded, 110);
 });
+
+test("public Reddit tools preserve authorship, search scope, cursors and deduplicated activity", async () => {
+  const user = "alice_1";
+  const state = startResearch("Compare u/alice_1 and u/bob", null);
+  const tools = fixture(
+    action({ tool: "get_user_profile", user: "u/alice_1" }, { tool: "get_user_posts", user, sort: "top", timeframe: "year" },
+      { tool: "get_user_comments", user }),
+    action({ tool: "search_user_history", user, query: "battery life", scope: "comment" },
+      { tool: "get_user_overview", user: "bob" }, { tool: "get_user_activity_stats", user }),
+    action({ tool: "load_more_user_history", index: 2, user: "mallory", after: "forged" }), finish, "draft",
+    JSON.stringify({ findings: [{ claim: "Alice has 15 post karma", label: 1, quote: "Post karma 15" }] }),
+  );
+  const requests = [];
+  const post = { ...page("post").post, author: "Alice_1", subreddit: "test", score: 10, comments: 2,
+    createdAt: 1700000000000, vote: 1, saved: true };
+  const comment = { id: "reply", author: user, postTitle: "Another post", postId: "other",
+    subreddit: "test", createdAt: 1700000000000, body: "battery life", score: 888, scoreHidden: true };
+  tools.profiles = {
+    about: async name => ({ name, bio: "A public biography", linkKarma: 15, commentKarma: 2, isFriend: true, icon: "private-icon" }),
+    history: async request => {
+      requests.push({ ...request });
+      if (request.section === "submitted") return { items: [
+        { type: "post", post }, { type: "post", post: { ...post, id: "secret", privateCommunity: true } },
+        { type: "post", post: { ...post, id: "not-hers", author: "bob" } },
+      ], after: null };
+      if (request.section === "overview") return { items: [{ type: "post", post: { ...post, id: "bob-post", author: "bob" } }], after: null };
+      return { items: [{ type: "comment", comment: request.after ? { ...comment, id: "new-reply" } : comment }],
+        after: request.section === "search" && !request.after ? "secret-cursor" : null };
+    },
+  };
+  const prompts = [];
+  const complete = tools.model();
+  tools.model = () => async (_, messages) => {
+    prompts.push(JSON.parse(messages[0].content));
+    assert.doesNotMatch(messages[0].content, /secret-cursor|forged|private-icon|isFriend|vote|saved|888/);
+    return complete();
+  };
+  const result = await runResearch(state, defaults, tools, signal);
+  assert.equal(result.sources[0].profile, user);
+  assert.equal(requests[0].timeframe, "year");
+  assert.deepEqual(requests.at(-1), { user, section: "search", query: "battery life", sort: "relevance",
+    scope: "comment", after: "secret-cursor" });
+  assert.equal(prompts[2].histories[2].more, true);
+  const evidence = prompts.at(-1).evidence;
+  assert.match(evidence[0].text, /A public biography/);
+  assert.equal(evidence.filter(e => e.user === "bob").length, 1);
+  const stats = evidence.find(e => e.title === "u/alice_1 stats").text;
+  assert.match(stats, /Posts 1, comments 2/);
+  assert.match(stats, /Mean visible score 10.0 \(n=1\)/);
+  assert.match(stats, /r\/test \(3\)/);
+});
+
+test("profile tools reject arbitrary destinations, private sections and invalid search arguments", async () => {
+  const state = startResearch("why", null);
+  const tools = fixture(
+    action({ tool: "get_user_profile", user: "../bad" }, { tool: "get_user_saved", user: "alice" },
+      { tool: "get_user_comments", user: "alice@elsewhere" }),
+    action({ tool: "search_user_history", user: "alice", query: "author:bob" },
+      { tool: "search_user_history", user: "alice", query: "words", scope: "hidden" },
+      { tool: "load_more_user_history", index: 0, after: "/evil" }));
+  let calls = 0;
+  tools.profiles = { about: () => calls++, history: () => calls++ };
+  await assert.rejects(runResearch(state, { ...defaults, rounds: 2 }, tools, signal), /No evidence/);
+  assert.equal(calls, 0);
+});

@@ -158,6 +158,7 @@ export function normalizePost(p: Raw): PostDetail {
   const shownThumb = thumb ?? parent?.thumb;
   return {
     id: String(p.name ?? "t3_" + p.id),
+    ...(p.subreddit_type === "private" ? { privateCommunity: true as const } : {}),
     title: String(p.title ?? "Untitled"),
     author: String(p.author ?? "[deleted]"),
     subreddit: String(p.subreddit ?? ""),
@@ -307,6 +308,7 @@ const fullname = (value: unknown, prefix: string) =>
     : prefix + String(value ?? "");
 export function normalizeListingComment(c: Raw): ListingComment {
   return {
+    ...(c.subreddit_type === "private" ? { privateCommunity: true as const } : {}),
     id: fullname(c.name ?? c.id, "t1_"),
     author: String(c.author ?? "[deleted]"),
     body: String(c.body ?? ""),
@@ -386,6 +388,7 @@ export function normalizeUserAbout(raw: Raw): UserAbout | null {
   const icon = safeUrl(d.snoovatar_img) || safeUrl(d.icon_img);
   return {
     name,
+    ...(typeof d.subreddit?.public_description === "string" ? { bio: d.subreddit.public_description.slice(0, 500) } : {}),
     ...(icon ? { icon } : {}),
     linkKarma: num(d.link_karma),
     commentKarma: num(d.comment_karma),

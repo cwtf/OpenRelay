@@ -99,6 +99,7 @@ export type ModInfo = {
 };
 
 export type PostSummary = {
+  privateCommunity?: true;
   id: string;
   title: string;
   author: string;
@@ -182,6 +183,7 @@ export type CommentNode = {
 
 /** A comment shown outside its thread (profiles, moderator queues). */
 export type ListingComment = {
+  privateCommunity?: true;
   id: string;
   author: string;
   body: string;
@@ -233,6 +235,7 @@ export type InboxResponse = { items: InboxItem[]; after: string | null };
 
 export type UserAbout = {
   name: string;
+  bio?: string;
   icon?: string;
   /** Reddit's scores; Lemmy keeps none and counts posts and comments instead. */
   linkKarma?: number;
