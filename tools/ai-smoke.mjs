@@ -11,14 +11,15 @@ const dist = resolve("dist");
 const context = await chromium.launchPersistentContext(profile, {
   channel: "chromium", headless: true, executablePath: process.env.CHROMIUM_PATH || undefined,
   args: ["--disable-extensions-except=" + dist, "--load-extension=" + dist],
-  viewport: { width: 1000, height: 780 },
+  viewport: { width: 1000, height: 780 }, locale: "en-US",
 });
 const calls = [];
 let reviews = 0;
 const errors = [];
 const post = {
   id: "abc123", name: "t3_abc123", title: "A battery question", author: "test_op", subreddit: "test",
-  permalink: "/r/test/comments/abc123/battery/", is_self: true, selftext: "My battery drains overnight.",
+  permalink: "/r/test/comments/abc123/battery/", is_self: true,
+  selftext: "My battery drains overnight even when the phone is in airplane mode. Has anyone else had this problem?",
   num_comments: 1, score: 22, created_utc: 1700000000,
 };
 const listing = children => ({ data: { children, after: null } });
@@ -173,20 +174,28 @@ try {
     await settings.press("Escape");
     await settings.waitFor({ state: "detached" });
   }
+  assert.equal(await app.locator(".translate-pill").count(), 0);
   await inSettings(() => language.selectOption("fr"));
+  const postShortcut = app.locator(".post-selftext").getByText("Translate to French");
+  await postShortcut.waitFor();
   const comment = app.locator('[data-cid="t1_c1"]');
-  await comment.getByRole("button", { name: "Comment actions" }).click();
-  assert.equal(await app.locator(".sheet").getByText("Translation settings").count(), 0);
-  await app.locator(".sheet").getByText("Translate to French", { exact: true }).click();
+  // Chromium marks this short reply unreliable. The menu still works, including after Show original.
+  async function translateFromMenu() {
+    assert.equal(await comment.locator(".translate-pill").count(), 0);
+    await comment.getByRole("button", { name: "Comment actions" }).click();
+    assert.equal(await app.locator(".sheet").getByText("Translation settings").count(), 0);
+    await app.locator(".sheet").getByText("Translate to French", { exact: true }).click();
+  }
+  await translateFromMenu();
   await comment.getByText("J’ai essayé la LTE.").waitFor();
   assert.equal(calls.length, 4);
   assert.deepEqual(JSON.parse(calls[3].body.input[0].content), { title: "", body: "I tried LTE overnight." });
   await comment.getByText("Show original").click();
   await comment.getByText("I tried LTE overnight.").waitFor();
-  await comment.getByText("Translate to French").click();
+  await translateFromMenu();
   await comment.getByText("J’ai essayé la LTE.").waitFor();
   assert.equal(calls.length, 4);
-  await app.locator(".post-selftext").getByText("Translate to French").click();
+  await postShortcut.click();
   await app.getByText("Une question de batterie", { exact: true }).waitFor();
   await app.getByText("Ma batterie se vide la nuit.", { exact: true }).waitFor();
   assert.deepEqual(JSON.parse(calls[4].body.input[0].content), { title: post.title, body: post.selftext });

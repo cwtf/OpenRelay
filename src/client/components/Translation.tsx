@@ -68,7 +68,8 @@ export function useTranslation(body: string, title = "") {
     if (api && api.detectLanguage) {
       void api.detectLanguage((title + "\n" + body).slice(0, 1000)).then(info => {
         const first = info.languages[0];
-        if (!ignore && first && (info.isReliable || first.percentage >= 80) && foreignLanguage(first.language, target))
+        // A single unreliable guess can still account for 100% of a short reply.
+        if (!ignore && info.isReliable && first && first.percentage >= 80 && foreignLanguage(first.language, target))
           setDetected(key);
       }).catch(() => {});
     }
@@ -82,7 +83,7 @@ export function useTranslation(body: string, title = "") {
     if (result || job.current) {
       job.current?.abort();
       job.current = null;
-      setState({ key });
+      setState(undefined);
       return;
     }
     const cached = cache.get(key);
@@ -108,12 +109,13 @@ export function useTranslation(body: string, title = "") {
   const menu = (close: () => void) => key ?
     <SheetItem icon="translate" label={label} onClick={() => { close(); void toggle(); }} />
     : null;
-  const controls = key && (detected === key || current) ? <div className="translation-controls" aria-live="polite">
+  const showButton = detected === key || result || current?.busy;
+  const controls = key && (showButton || current?.error) ? <div className="translation-controls" aria-live="polite">
     {result ? <span><Icon name="translate" size={16} /> AI translated{result.language && result.language !== "und" ? " from " + name(result.language) : ""}</span>
       : current?.busy ? <span>Translating…</span> : current?.error ? <span role="alert">{current.error}</span> : null}
-    <button type="button" className={result || current?.busy ? "translation-link" : "translate-pill"} onClick={toggle}>
+    {showButton && <button type="button" className={result || current?.busy ? "translation-link" : "translate-pill"} onClick={toggle}>
       {!result && !current?.busy && <Icon name="translate" size={16} />}{label}
-    </button>
+    </button>}
   </div> : null;
   // Provider output is inert text. Only original Markdown may create links or load media.
   const text = result?.body ? <div className="md translation-text" lang={target} dir="auto">{result.body}</div> : null;
