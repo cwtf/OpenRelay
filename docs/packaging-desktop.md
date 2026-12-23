@@ -171,7 +171,7 @@ Never commit certificates or `.pfx`/`.p12` files. Keep them outside the reposito
 
 ## App icon
 
-The desktop app, Android launcher and browser extension use OpenRelay's **Rounded Tail** icon: a white round speech-bubble outline with a softened tail and a bold R inside, on blue (`#315bdd`). The vector originals are `assets/branding/rounded-tail.svg` and `assets/branding/rounded-tail-mark.svg`.
+The desktop app, Android launcher and browser extension use OpenRelay's **Reply R** icon. A white speech bubble forms an R on blue (`#315bdd`). The vector originals are `assets/branding/reply-r.svg` and `assets/branding/reply-r-mark.svg`.
 
 The desktop resources in `apps/desktop/resources/` are checked in:
 

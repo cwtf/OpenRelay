@@ -1,4 +1,4 @@
-"""Generate OpenRelay's Rounded Tail SVG, raster and Android vector icons.
+"""Generate OpenRelay's Reply R SVG, raster and Android vector icons.
 
 Run with Python + Pillow. All generated assets are checked in.
 """
@@ -8,19 +8,16 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 BLUE = "#315bdd"
-BUBBLE = (
-    "M256 96 C340 96 408 164 408 248 C408 332 340 400 256 400 "
-    "C223 400 194 390 174 377 L119 407 Q108 414 111 400 L128 337 "
-    "C112 310 104 281 104 248 C104 164 172 96 256 96 Z"
-)
 R_OUTER = (
-    "M192 162 L256 162 C302 162 326 184 326 220 "
-    "C326 245 314 263 292 271 L334 334 L286 334 L248 278 "
-    "L234 278 L234 334 L192 334 Z"
+    "M104 204 Q104 96 212 96 L272 96 C352 96 402 144 402 212 "
+    "C402 259 378 295 333 315 L399 397 Q411 412 392 412 L325 412 "
+    "Q308 412 298 400 L240 328 L208 328 L122 410 Q104 427 104 402 Z"
 )
-R_COUNTER = "M234 196 L234 244 L255 244 C275 244 284 236 284 220 C284 204 275 196 255 196 Z"
-R_SCALE = 0.88
-R_TRANSLATE = (30.72, 29.76)
+R_COUNTER = (
+    "M184 212 C184 234.09 201.91 252 224 252 L278 252 "
+    "C300.09 252 318 234.09 318 212 C318 189.91 300.09 172 278 172 "
+    "L224 172 C201.91 172 184 189.91 184 212 Z"
+)
 
 
 def save_text(relative, text):
@@ -33,11 +30,8 @@ def svg(background):
     tile = f'<rect width="512" height="512" rx="112" fill="{BLUE}"/>' if background else ""
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
-        '<title>OpenRelay — Rounded Tail</title>'
-        f'{tile}<path d="{BUBBLE}" fill="none" stroke="#fff" '
-        'stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>'
-        f'<g transform="translate({R_TRANSLATE[0]} {R_TRANSLATE[1]}) scale({R_SCALE})">'
-        f'<path d="{R_OUTER} {R_COUNTER}" fill="#fff" fill-rule="evenodd"/></g></svg>'
+        '<title>OpenRelay — Reply R</title>'
+        f'{tile}<path d="{R_OUTER} {R_COUNTER}" fill="#fff" fill-rule="evenodd"/></svg>'
     )
 
 
@@ -77,23 +71,18 @@ def raster(size, background=True):
     draw = ImageDraw.Draw(image)
     if background:
         draw.rounded_rectangle((0, 0, size*4-1, size*4-1), radius=112*scale, fill=BLUE)
-    points = [(x*scale, y*scale) for x, y in path_points(BUBBLE)]
-    draw.line(points, fill="white", width=round(26*scale), joint="curve")
-    radius = 13*scale
-    for x, y in points:
-        draw.ellipse((x-radius, y-radius, x+radius, y+radius), fill="white")
     letter = Image.new("L", image.size)
     letter_draw = ImageDraw.Draw(letter)
     for path, fill in ((R_OUTER, 255), (R_COUNTER, 0)):
-        points = [((x*R_SCALE+R_TRANSLATE[0])*scale, (y*R_SCALE+R_TRANSLATE[1])*scale) for x, y in path_points(path)]
+        points = [(x*scale, y*scale) for x, y in path_points(path)]
         letter_draw.polygon(points, fill=fill)
     image.paste("white", (0, 0), letter)
     return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
 def main():
-    save_text("assets/branding/rounded-tail.svg", svg(True))
-    save_text("assets/branding/rounded-tail-mark.svg", svg(False))
+    save_text("assets/branding/reply-r.svg", svg(True))
+    save_text("assets/branding/reply-r-mark.svg", svg(False))
     desktop = ROOT / "apps/desktop/resources"
     desktop.mkdir(parents=True, exist_ok=True)
     master = raster(1024)
@@ -112,20 +101,15 @@ def main():
         path.parent.mkdir(parents=True, exist_ok=True)
         raster(size).save(path)
 
-    save_text(f"{res}/drawable/ic_launcher_foreground.xml", f'''<?xml version="1.0" encoding="utf-8"?>
+    # Inset the launcher mark for adaptive masks and enlarge it for the status bar.
+    for name, dp, scale in (("ic_launcher_foreground", 108, 0.71), ("ic_notification", 24, 1.12)):
+        save_text(f"{res}/drawable/{name}.xml", f'''<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
+    android:width="{dp}dp" android:height="{dp}dp"
     android:viewportWidth="512" android:viewportHeight="512">
-    <!-- Keep the entire mark inside the adaptive icon's circular safe zone. -->
-    <group android:scaleX="0.72" android:scaleY="0.72" android:pivotX="256" android:pivotY="256">
-        <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFFFF"
-            android:strokeWidth="26" android:strokeLineCap="round" android:strokeLineJoin="round"
-            android:pathData="{BUBBLE}" />
-        <group android:scaleX="{R_SCALE}" android:scaleY="{R_SCALE}"
-            android:translateX="{R_TRANSLATE[0]}" android:translateY="{R_TRANSLATE[1]}">
-            <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
-                android:pathData="{R_OUTER} {R_COUNTER}" />
-        </group>
+    <group android:scaleX="{scale}" android:scaleY="{scale}" android:pivotX="256" android:pivotY="256">
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+            android:pathData="{R_OUTER} {R_COUNTER}" />
     </group>
 </vector>''')
     save_text(f"{res}/values/icon_colors.xml", f'''<?xml version="1.0" encoding="utf-8"?>
@@ -139,7 +123,7 @@ def main():
     <background android:drawable="@color/ic_launcher_background" />
     <foreground android:drawable="@drawable/ic_launcher_foreground" />{mono}
 </adaptive-icon>''')
-    print("Generated Rounded Tail SVGs, desktop icons, extension icons and Android launcher resources.")
+    print("Generated Reply R SVGs, desktop icons, extension icons and Android resources.")
 
 
 if __name__ == "__main__":

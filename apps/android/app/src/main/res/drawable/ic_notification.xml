@@ -1,16 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The launcher mark (ic_launcher_foreground) at status-bar size: white on transparent. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="512" android:viewportHeight="512">
     <group android:scaleX="1.12" android:scaleY="1.12" android:pivotX="256" android:pivotY="256">
-        <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFFFF"
-            android:strokeWidth="30" android:strokeLineCap="round" android:strokeLineJoin="round"
-            android:pathData="M256 96 C340 96 408 164 408 248 C408 332 340 400 256 400 C223 400 194 390 174 377 L119 407 Q108 414 111 400 L128 337 C112 310 104 281 104 248 C104 164 172 96 256 96 Z" />
-        <group android:scaleX="0.88" android:scaleY="0.88"
-            android:translateX="30.72" android:translateY="29.76">
-            <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
-                android:pathData="M192 162 L256 162 C302 162 326 184 326 220 C326 245 314 263 292 271 L334 334 L286 334 L248 278 L234 278 L234 334 L192 334 Z M234 196 L234 244 L255 244 C275 244 284 236 284 220 C284 204 275 196 255 196 Z" />
-        </group>
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+            android:pathData="M104 204 Q104 96 212 96 L272 96 C352 96 402 144 402 212 C402 259 378 295 333 315 L399 397 Q411 412 392 412 L325 412 Q308 412 298 400 L240 328 L208 328 L122 410 Q104 427 104 402 Z M184 212 C184 234.09 201.91 252 224 252 L278 252 C300.09 252 318 234.09 318 212 C318 189.91 300.09 172 278 172 L224 172 C201.91 172 184 189.91 184 212 Z" />
     </group>
 </vector>

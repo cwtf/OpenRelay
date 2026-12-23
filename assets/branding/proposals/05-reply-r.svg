@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>OpenRelay — Reply R</title>
+  <rect width="512" height="512" rx="112" fill="#315bdd"/>
+  <path fill="#fff" fill-rule="evenodd" d="
+    M104 204 Q104 96 212 96 H272
+    C352 96 402 144 402 212
+    C402 259 378 295 333 315
+    L399 397 Q411 412 392 412 H325
+    Q308 412 298 400 L240 328 H208
+    L122 410 Q104 427 104 402 Z
+    M184 212 A40 40 0 0 0 224 252 H278
+    A40 40 0 0 0 278 172 H224 A40 40 0 0 0 184 212 Z"/>
+</svg>
