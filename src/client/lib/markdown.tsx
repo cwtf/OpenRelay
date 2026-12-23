@@ -39,8 +39,9 @@ export type MarkdownActions = {
   /**
    * `media` is set for an image the body refers to by ID, like a GIF; `save`
    * is what the viewer's Save button keeps, for an image that can be reused.
+   * Omit this handler to render media as links without fetching it.
    */
-  onImage: (url: string, media?: InlineMedia, save?: SavedMedia) => void;
+  onImage?: (url: string, media?: InlineMedia, save?: SavedMedia) => void;
   highlight: RegExp | null;
   /** The Autoplay GIFs and Load GIFs from Giphy preferences. */
   autoplayGifs: boolean;
@@ -231,7 +232,7 @@ const InlineImage = ({
   const [size, setSize] = useState<{ width: number; height: number }>();
   // Shown once the image has loaded, when it's big enough.
   const [star, setStar] = useState(false);
-  if (failed) {
+  if (!onImage || failed) {
     return <Link href={url}>{alt || url}</Link>;
   }
   const shown = media && size ? { ...media, ...size } : media;
@@ -292,6 +293,7 @@ const InlineImage = ({
 const CommentVideo = ({ url, id }: { url: string; id: string }) => {
   const { onImage } = useContext(MarkdownContext);
   const listed = useContext(MediaContext)?.[id];
+  if (!onImage) return <Link href={url}>{urlLabel(url)}</Link>;
   const video: InlineMedia = {
     url,
     hls: listed?.hls ?? commentVideoStream(id),

@@ -62,7 +62,11 @@ try {
         ] }) : system.startsWith("Translate the supplied")
         ? JSON.stringify({ language: "en", title: "Une question de batterie",
           body: JSON.parse(calls.at(-1).body.input[0].content).title ? "Ma batterie se vide la nuit." : "J’ai essayé la LTE." })
-        : calls.length === 1 ? "One person tried LTE [2]." :
+        : calls.length === 1 ? [
+          "## Findings", "- One person tried **LTE** [2].", "",
+          "```js", "const mode = 'LTE';", "```", "",
+          "[Details](https://example.org/) ![Photo](https://i.redd.it/test.png) [Unsafe](javascript:alert)",
+        ].join("\n") :
         calls.length === 2 ? "[0]" : "There was a conflicting report [3].";
       return route.fulfill({ json: { output: [{ content: [{ type: "output_text", text }] }] } });
     }
@@ -123,6 +127,14 @@ try {
   assert.equal(calls.length, 0);
   await button("Send message").click();
   await app.locator(".ai-source").waitFor();
+  const answer = app.locator(".ai-answer");
+  assert.equal(await answer.locator("h2").textContent(), "Findings");
+  assert.equal(await answer.locator("li strong").textContent(), "LTE");
+  assert.match(await answer.locator("li").textContent(), /\[2\]/);
+  assert.equal((await answer.locator("pre code").textContent()).trim(), "const mode = 'LTE';");
+  assert.deepEqual(await answer.locator("a").evaluateAll(links => links.map(link => link.href)),
+    ["https://example.org/", "https://i.redd.it/test.png"]);
+  assert.equal(await answer.locator("img, video").count(), 0);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].body.model, "fixture-chat");
   assert.equal(calls[0].url.pathname, "/v1/responses");

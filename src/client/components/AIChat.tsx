@@ -11,6 +11,7 @@ import {
 } from "../lib/ai";
 import { fetchContext, fetchFeed, fetchPostToSave, fetchReplies, fetchSearch, fetchUserAbout, fetchUserListing, site } from "../lib/api";
 import { searchProfile } from "../lib/profileSearch";
+import { Markdown, MarkdownContext } from "../lib/markdown";
 import { emptyQuery } from "../../providers/commentQuery";
 import { summarizePage, type ChatPageRef } from "../lib/chatPage";
 import { mutedCommunities } from "../lib/muted";
@@ -448,17 +449,22 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
               {mode === "thread" && ["What did the original poster say later?", "Where do people disagree?", "Which replies give first-hand evidence?"].map(q =>
                 <button key={q} onClick={() => setQuestion(q)}>{q}<Icon name="chevronRight" size={16} /></button>)}
             </div>}
-            {turns.map((turn, i) => <div key={i}>
-              <p className="ai-question">{turn.question}</p>
-              <p className="ai-answer">{turn.answer}</p>
-              {turn.trace && <Trace entries={turn.trace} />}
-              {turn.sources.map(source => <button key={source.number} className="ai-source" onClick={() => cite(source)}>
-                <Icon name="link" size={16} />
-                <span>[{source.number}] {source.author} · {source.profile ? "View profile" : source.comment ? "View comment" : "View post"}
-                  <small>{source.quote || source.title}</small>
-                </span>
-              </button>)}
-            </div>)}
+            <MarkdownContext.Provider value={{
+              onLink: href => { minimize(); nav.openLink(href); },
+              highlight: null, autoplayGifs: false, giphyGifs: false,
+            }}>
+              {turns.map((turn, i) => <div key={i}>
+                <p className="ai-question">{turn.question}</p>
+                <Markdown className="ai-answer" source={turn.answer} />
+                {turn.trace && <Trace entries={turn.trace} />}
+                {turn.sources.map(source => <button key={source.number} className="ai-source" onClick={() => cite(source)}>
+                  <Icon name="link" size={16} />
+                  <span>[{source.number}] {source.author} · {source.profile ? "View profile" : source.comment ? "View comment" : "View post"}
+                    <small>{source.quote || source.title}</small>
+                  </span>
+                </button>)}
+              </div>)}
+            </MarkdownContext.Provider>
             {mode === "deep" && !pending && <ResearchControls limits={limits} change={setLimits}
               runs={active && !active.limits.save ? [active, ...savedRuns().filter(r => r.id !== active.id)] : savedRuns()}
               open={run => {

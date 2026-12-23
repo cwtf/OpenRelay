@@ -111,8 +111,10 @@
 .ai-setup .btn { justify-content: center; }
 .ai-intro { display: grid; gap: 10px; margin-top: 22px; }
 .ai-intro strong { font-size: calc(18px * var(--ts)); }
-.ai-question, .ai-answer { white-space: pre-wrap; overflow-wrap: anywhere; margin: 14px 0; }
+.ai-question, .ai-answer { margin: 14px 0; }
 .ai-question {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: 10px 14px;
   border-radius: 16px 16px 4px 16px;
   margin-left: auto;

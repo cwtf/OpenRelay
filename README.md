@@ -111,6 +111,8 @@ Choose a provider, enter its API key and select or type a model ID your account 
 
 For **Ollama** on this device, start the server, enter the exact installed model name and leave the key blank. In a browser, [allow the extension origin in Ollama](https://docs.ollama.com/faq#how-can-i-allow-additional-web-origins-to-access-ollama) using the `OLLAMA_ORIGINS` value shown in setup, then restart Ollama. Use HTTPS for remote servers. Only `localhost` and `127.0.0.1` can use HTTP.
 
+AI replies support Markdown, including headings, lists, tables, code blocks and links. Images and videos appear as links so opening a reply doesn’t load remote media.
+
 Choose what to share before sending.
 
 - **Chat only** sends your question and up to five recent exchanges. These can include discussion details from earlier answers.
