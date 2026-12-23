@@ -36,6 +36,7 @@ export { decodeEntities };
 
 export type MarkdownActions = {
   onLink: (href: string) => void;
+  renderText?: (text: string) => ReactNode;
   /**
    * `media` is set for an image the body refers to by ID, like a GIF; `save`
    * is what the viewer's Save button keeps, for an image that can be reused.
@@ -95,7 +96,7 @@ const Spoiler = ({ children }: { children: ReactNode }) => {
 };
 
 const Link = ({ href, children }: { href: string; children: ReactNode }) => {
-  const { onLink } = useContext(MarkdownContext);
+  const actions = useContext(MarkdownContext);
   // Links relative to the site (`/c/linux` on Lemmy) lead there.
   const safe = normaliseHref(
     /^\/(?!\/)/.test(href) ? new URL(href, site.baseUrl).href : href,
@@ -108,10 +109,14 @@ const Link = ({ href, children }: { href: string; children: ReactNode }) => {
       onClick={(event: MouseEvent) => {
         event.preventDefault();
         event.stopPropagation();
-        onLink(safe);
+        actions.onLink(safe);
       }}
     >
-      {children}
+      {actions.renderText ? (
+        <MarkdownContext.Provider value={{ ...actions, renderText: undefined }}>
+          {children}
+        </MarkdownContext.Provider>
+      ) : children}
     </a>
   );
 };
@@ -391,7 +396,8 @@ const savableHere = (
 };
 
 const Highlighted = ({ text }: { text: string }) => {
-  const { highlight } = useContext(MarkdownContext);
+  const { highlight, renderText } = useContext(MarkdownContext);
+  if (renderText) return renderText(text);
   if (!highlight || !text) return <>{text}</>;
   const parts = text.split(highlight);
   if (parts.length === 1) return <>{text}</>;

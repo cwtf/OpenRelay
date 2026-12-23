@@ -64,7 +64,7 @@ try {
         ? JSON.stringify({ language: "en", title: "Une question de batterie",
           body: JSON.parse(calls.at(-1).body.input[0].content).title ? "Ma batterie se vide la nuit." : "J’ai essayé la LTE." })
         : calls.length === 1 ? [
-          "## Findings", "- One person tried **LTE** [2].", "",
+          "## Findings", "- One person tried **LTE** [2].", "- Unknown [99] and code `[2]`", "",
           "```js", "const mode = 'LTE';", "```", "",
           "[Details](https://example.org/) ![Photo](https://i.redd.it/test.png) [Unsafe](javascript:alert)",
         ].join("\n") :
@@ -127,11 +127,14 @@ try {
   assert.equal(await input.inputValue(), "Who tried it?");
   assert.equal(calls.length, 0);
   await button("Send message").click();
-  await app.locator(".ai-source").waitFor();
   const answer = app.locator(".ai-answer");
+  await answer.waitFor();
   assert.equal(await answer.locator("h2").textContent(), "Findings");
   assert.equal(await answer.locator("li strong").textContent(), "LTE");
-  assert.match(await answer.locator("li").textContent(), /\[2\]/);
+  const citation = answer.getByRole("button", { name: /\[2\] View comment/ });
+  assert.equal(await citation.textContent(), "[2]");
+  assert.equal(await answer.locator("button").count(), 1);
+  assert.doesNotMatch(await app.locator(".ai-log").innerText(), /I tried LTE overnight|View comment/);
   assert.equal((await answer.locator("pre code").textContent()).trim(), "const mode = 'LTE';");
   assert.deepEqual(await answer.locator("a").evaluateAll(links => links.map(link => link.href)),
     ["https://example.org/", "https://i.redd.it/test.png"]);
@@ -143,7 +146,7 @@ try {
   assert.ok(!calls[0].headers.cookie && !calls[0].headers.referer);
   assert.match(calls[0].body.input[0].content, /I tried LTE overnight/);
   await page.screenshot({ path: resolve(out, "ai-chat.png") });
-  await app.locator(".ai-source").click();
+  await citation.click();
   await app.locator('[data-cid="t1_c1"].is-focus').waitFor();
   await page.setViewportSize({ width: 375, height: 730 });
   await fab.click();
@@ -208,7 +211,7 @@ try {
   assert.equal(calls.length, 5);
   await page.screenshot({ path: resolve(out, "ai-translation.png") });
   await fab.click();
-  await app.locator(".ai-source").last().click();
+  await answer.getByRole("button", { name: /\[3\] View post/ }).click();
   await app.getByText("My battery did not improve.", { exact: true }).first().waitFor();
   await fab.click();
   await app.getByText("There was a conflicting report [3].").waitFor();
@@ -261,7 +264,7 @@ try {
     assert.equal(input.scope, "visible");
     assert.equal(input.records[0].title, post.title);
     assert.equal(listingRequests, before);
-    assert.equal(await feed.locator(".ai-source").count(), 1);
+    assert.equal(await feed.locator(".ai-answer").getByRole("button", { name: /\[1\] View post/ }).count(), 1);
     if (name === "test") {
       await feed.getByLabel("Chat context").selectOption("deep");
       await feed.getByLabel("Chat message").fill("Research u/test_op");
@@ -271,7 +274,7 @@ try {
       assert.match(evidence[0].text, /Post karma 12/);
       assert.equal(evidence[1].user, "test_op");
       assert.match(evidence[2].text, /Retrieved sample/);
-      await feed.getByText(/View profile/).last().click();
+      await feed.locator(".ai-answer").getByRole("button", { name: /\[1\] View profile/ }).click();
       await feed.locator(".profile-name").getByText("test_op").waitFor();
     }
   }

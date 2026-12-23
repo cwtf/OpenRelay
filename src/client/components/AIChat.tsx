@@ -449,22 +449,24 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
               {mode === "thread" && ["What did the original poster say later?", "Where do people disagree?", "Which replies give first-hand evidence?"].map(q =>
                 <button key={q} onClick={() => setQuestion(q)}>{q}<Icon name="chevronRight" size={16} /></button>)}
             </div>}
-            <MarkdownContext.Provider value={{
-              onLink: href => { minimize(); nav.openLink(href); },
-              highlight: null, autoplayGifs: false, giphyGifs: false,
-            }}>
-              {turns.map((turn, i) => <div key={i}>
-                <p className="ai-question">{turn.question}</p>
+            {turns.map((turn, i) => <div key={i}>
+              <p className="ai-question">{turn.question}</p>
+              <MarkdownContext.Provider value={{
+                onLink: href => { minimize(); nav.openLink(href); },
+                highlight: null, autoplayGifs: false, giphyGifs: false,
+                renderText: text => text.split(/(\[\d+\])/).map((part, index) => {
+                  if (index % 2 === 0) return part;
+                  const source = turn.sources.find(s => s.number === Number(part.slice(1, -1)));
+                  if (!source) return part;
+                  const action = source.profile ? "View profile" : source.comment ? "View comment" : "View post";
+                  return <button key={index} className="md-link" onClick={() => cite(source)}
+                    aria-label={part + " " + action + " · " + source.author}>{part}</button>;
+                }),
+              }}>
                 <Markdown className="ai-answer" source={turn.answer} />
-                {turn.trace && <Trace entries={turn.trace} />}
-                {turn.sources.map(source => <button key={source.number} className="ai-source" onClick={() => cite(source)}>
-                  <Icon name="link" size={16} />
-                  <span>[{source.number}] {source.author} · {source.profile ? "View profile" : source.comment ? "View comment" : "View post"}
-                    <small>{source.quote || source.title}</small>
-                  </span>
-                </button>)}
-              </div>)}
-            </MarkdownContext.Provider>
+              </MarkdownContext.Provider>
+              {turn.trace && <Trace entries={turn.trace} />}
+            </div>)}
             {mode === "deep" && !pending && <ResearchControls limits={limits} change={setLimits}
               runs={active && !active.limits.save ? [active, ...savedRuns().filter(r => r.id !== active.id)] : savedRuns()}
               open={run => {
