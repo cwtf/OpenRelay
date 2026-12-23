@@ -44,6 +44,7 @@ import { loadOfflineIndex } from "../lib/offlineStore";
 import { FeedScreen } from "../screens/FeedScreen";
 import { PostScreen } from "../screens/PostScreen";
 import { AIChat } from "../components/AIChat";
+import type { ChatPageRef } from "../lib/chatPage";
 import type { ActiveThread } from "../lib/ai";
 import { SearchScreen } from "../screens/SearchScreen";
 import { OfflineScreen } from "../screens/OfflineScreen";
@@ -153,12 +154,13 @@ const topCommunity = (entries: Entry[]): string | null => {
  * A community opened over another screen: a feed with its own sort, whose
  * back arrow returns to the screen it was opened from.
  */
-const CommunityScreen = ({ sub }: { sub: string }) => {
+const CommunityScreen = ({ sub, chatPage }: { sub: string; chatPage?: ChatPageRef }) => {
   const { session } = useNav();
   const [sort, setSort] = useState<FeedSort>(session.defaultSort);
   const [timeframe, setTimeframe] = useState<Timeframe>(entryRoute.timeframe);
   return (
     <FeedScreen
+      chatPage={chatPage}
       sub={sub}
       sort={sort}
       timeframe={timeframe}
@@ -317,6 +319,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
   const dualRef = useRef(panes.dual);
   const [chatOpen, setChatOpen] = useState(false);
   const chatThread = useRef<ActiveThread | null>(null);
+  const chatPage = useRef<ChatPageRef["current"]>(null);
   const overlayRef = useRef({ sheet, viewer, drawer, expanded, chatOpen });
   useLayoutEffect(() => {
     stackRef.current = stack;
@@ -816,6 +819,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
             <OfflineScreen base />
           ) : (
             <FeedScreen
+              chatPage={!activeScreen ? chatPage : undefined}
               sub={base}
               sort={sort}
               timeframe={timeframe}
@@ -866,11 +870,11 @@ const Reader = ({ init }: { init: InitResponse }) => {
                   focus={entry.route.focus}
                 />
               ) : entry.route.kind === "community" ? (
-                <CommunityScreen sub={entry.route.sub} />
+                <CommunityScreen sub={entry.route.sub} chatPage={entry === activeScreen ? chatPage : undefined} />
               ) : entry.route.kind === "search" ? (
-                <SearchScreen sub={entry.route.sub} />
+                <SearchScreen sub={entry.route.sub} chatPage={entry === activeScreen ? chatPage : undefined} />
               ) : entry.route.kind === "profile" ? (
-                <ProfileScreen user={entry.route.user} />
+                <ProfileScreen user={entry.route.user} chatPage={entry === activeScreen ? chatPage : undefined} />
               ) : entry.route.kind === "profile-search" ? (
                 <ProfileSearchScreen user={entry.route.user} />
               ) : entry.route.kind === "inbox" ? (
@@ -917,6 +921,8 @@ const Reader = ({ init }: { init: InitResponse }) => {
           </button>
         ) : null}
         <AIChat open={chatOpen} setOpen={setChatOpen} thread={chatThread} postId={postId}
+          page={chatPage} pageKey={activeScreen?.key ?? base}
+          listing={!offlineMode && (!activeScreen || ["community", "search", "profile"].includes(activeScreen.route.kind))}
           hidden={!!(drawer || sheet || viewer)} />
         {drawer ? <Drawer onClosed={() => setDrawer(false)} /> : null}
         {sheet ? (

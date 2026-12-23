@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import { snapshot, type ChatPageRef } from "../lib/chatPage";
 import type { PostSummary, SearchSort } from "../../shared/api";
 import { useNav } from "../app/nav";
 import { usePrefs } from "../app/prefs";
@@ -24,7 +25,7 @@ const SORT_ICONS: Record<SearchSort, IconName> = {
   comments: "comment",
 };
 
-export const SearchScreen = ({ sub }: { sub: string }) => {
+export const SearchScreen = ({ sub, chatPage }: { sub: string; chatPage?: ChatPageRef }) => {
   const nav = useNav();
   const { prefs } = usePrefs();
   useDeletedVersion();
@@ -46,6 +47,9 @@ export const SearchScreen = ({ sub }: { sub: string }) => {
   );
   const request = useRef(0);
   const input = useRef<HTMLInputElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  useImperativeHandle(chatPage, () => () => !query || status === "loading" ? null :
+    snapshot(scroller.current, { kind: "search", name: sub, query, sort }, posts.filter(p => !isDeleted(p.id))));
 
   useEffect(() => {
     const timer = window.setTimeout(() => input.current?.focus(), 340);
@@ -159,7 +163,7 @@ export const SearchScreen = ({ sub }: { sub: string }) => {
           </button>
         ) : null}
       </header>
-      <div className="scroller">
+      <div className="scroller" ref={scroller}>
         <div
           className="feed"
           data-layout={prefs.layout}

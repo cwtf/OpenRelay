@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useImperativeHandle,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -26,6 +27,7 @@ import {
 } from "../components/CommunityPanels";
 import { SubredditSheet } from "../components/Drawer";
 import { PostCard } from "../components/PostCard";
+import { snapshot, type ChatPageRef } from "../lib/chatPage";
 import { BottomBar } from "../components/Relay";
 import { SortDropdown } from "../components/SortDropdown";
 import { useAccount } from "../lib/account";
@@ -191,6 +193,7 @@ const FeedMessage = ({
 );
 
 type FeedScreenProps = {
+  chatPage?: ChatPageRef;
   sub: string;
   sort: FeedSort;
   timeframe: Timeframe;
@@ -200,6 +203,7 @@ type FeedScreenProps = {
 };
 
 export const FeedScreen = ({
+  chatPage,
   sub,
   sort,
   timeframe,
@@ -428,6 +432,8 @@ export const FeedScreen = ({
     [visible],
   );
   const feedOwner = useRef({});
+  useImperativeHandle(chatPage, () => () => snapshot(scrollerRef.current,
+    { kind: "feed", name: sub, sort, timeframe }, visible, { sub, sort, timeframe, after: state.after }));
   useEffect(
     () =>
       setOfflineFeed(feedOwner.current, {

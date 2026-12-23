@@ -28,6 +28,7 @@ const related = listing([{ kind: "t3", data: {
   permalink: "/r/test/comments/alt456/other/", selftext: "My battery did not improve.",
 } }]);
 const queries = [];
+let listingRequests = 0;
 const comments = listing([{ kind: "t1", data: {
   id: "c1", name: "t1_c1", parent_id: post.name, body: "I tried LTE overnight.", author: "reader",
   permalink: post.permalink + "c1/", score: 5, created_utc: 1700000123, replies: "",
@@ -44,7 +45,8 @@ try {
       }
       calls.push({ url, headers: await request.allHeaders(), body: request.postDataJSON() });
       const system = calls.at(-1).body.instructions;
-      const text = system.startsWith("Find relevant") ? '{"actions":[{"tool":"search","query":"overnight battery"}]}' :
+      const text = system.startsWith("Summarize only") ? "Battery overview [1]" :
+        system.startsWith("Find relevant") ? '{"actions":[{"tool":"search","query":"overnight battery"}]}' :
         system.startsWith("Independently") ? '{"actions":[{"tool":"read","index":0}]}' :
         system.includes("Audit each claim") ? ++reviews === 1 ? "{}" : JSON.stringify({ findings: [
           { claim: "A reader tried LTE.", label: 3, quote: "tried LTE overnight" },
@@ -57,6 +59,7 @@ try {
     }
     if (url.host !== "www.reddit.com" || request.method() !== "GET") return route.abort();
     if (url.pathname.endsWith(".json")) {
+      if (/\/(hot|new|top|comments|search)\b/.test(url.pathname)) listingRequests++;
       if (url.pathname === "/search.json") {
         queries.push(url.searchParams.get("q"));
         return route.fulfill({ json: queries.length === 1 ? related : posts });
@@ -187,6 +190,30 @@ try {
   await app.getByText("A reader tried LTE. [3]").waitFor();
   await app.locator(".ai-run").getByText("Delete").click();
   assert.equal(await app.locator(".ai-run").count(), 0);
+  const feedTab = await context.newPage();
+  feedTab.setDefaultTimeout(6500);
+  for (const [path, name] of [["/", "Home"], ["/r/popular/", "popular"], ["/r/test/", "test"]]) {
+    const frame = feedTab.waitForEvent("framenavigated", f => f.url().startsWith("chrome-extension:"));
+    await feedTab.goto("https://www.reddit.com" + path);
+    const feed = await frame;
+    await feed.locator("article.post").first().waitFor();
+    await feed.locator(".ai-button").click();
+    await feed.getByLabel("Chat context").selectOption("deep");
+    assert.equal(await feed.getByLabel(/Share this page/).isChecked(), false);
+    await feed.getByLabel("Chat context").selectOption("page");
+    await feed.getByLabel("Only cards in view").check();
+    await feed.getByRole("button", { name: "Summarize this page" }).click();
+    const before = listingRequests;
+    await feed.getByRole("button", { name: "Send message" }).click();
+    await feed.getByText("Battery overview [1]").waitFor();
+    const input = JSON.parse(calls.at(-1).body.input[0].content);
+    assert.equal(input.page.name, name);
+    assert.equal(input.scope, "visible");
+    assert.equal(input.records[0].title, post.title);
+    assert.equal(listingRequests, before);
+    assert.equal(await feed.locator(".ai-source").count(), 1);
+  }
+  await feedTab.close();
   await button("API settings").click();
   await button("Disconnect and forget key").click();
   await app.getByText("Set up AI chat").waitFor();

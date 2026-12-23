@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { completion, TransientAIError, providers } from "./ai.ts";
 import { defaults, runResearch, startResearch } from "./research.ts";
+import { snapshot, summarizePage } from "./chatPage.ts";
 
 const signal = new AbortController().signal;
 const page = id => ({ post: { id, title: "Results " + id, body: "Battery improved on LTE", author: "person" }, comments: [] });
@@ -129,4 +130,98 @@ test("research output allowances reach every adapter", async () => {
     await assert.rejects(call("rules", []), /No text/);
     assert.equal(request.max_tokens ?? request.max_output_tokens ?? request.options.num_predict, 1234);
   }
+});
+
+test("page tools use the captured cards, protect cursors and paginate the selected feed", async () => {
+  const rows = ["a", "b"].map((post, i) => ({
+    post, title: "Card " + post, text: "Battery improved on LTE", visible: i === 1, author: "private",
+  }));
+  const state = startResearch("summarize", null, {
+    info: { kind: "feed", name: "Home", sort: "hot" }, rows, total: 2,
+    feed: { sub: "Home", sort: "hot", timeframe: "day", after: "private-cursor" },
+  });
+  const tools = fixture(action({ tool: "get_current_page" }, { tool: "get_visible_posts" }),
+    action({ tool: "get_loaded_posts" }, { tool: "browse_feed", sub: "technology", sort: "top", timeframe: "week" }),
+    action({ tool: "load_more_posts", index: 0, after: "forged" }, { tool: "load_more_posts", index: 1 }),
+    finish, "draft", review);
+  const calls = [];
+  tools.feed = async feed => {
+    calls.push({ ...feed });
+    return { posts: [page(feed.sub + calls.length).post], after: feed.after ? null : "next" };
+  };
+  const complete = tools.model();
+  const prompts = [];
+  tools.model = () => async (_, messages) => {
+    assert.doesNotMatch(messages[0].content, /private|forged/);
+    prompts.push(JSON.parse(messages[0].content));
+    return complete();
+  };
+  const turn = await runResearch(state, defaults, tools, signal);
+  assert.deepEqual(prompts[1].evidence.map(e => e.title), ["Card b"]);
+  assert.equal(prompts[1].page.name, "Home");
+  assert.equal(turn.sources[0].post, "b");
+  assert.deepEqual(calls.map(f => f.after), [null, "private-cursor", "next"]);
+  assert.equal(calls[2].timeframe, "week");
+  assert.equal(state.excerpts.length, 5);
+});
+
+test("thread, replies and parent context are resolved only from known candidates and labels", async () => {
+  const state = startResearch("why", null);
+  const tools = fixture(action({ tool: "browse_feed", sub: "Popular" }),
+    action({ tool: "read_thread", index: 0 }),
+    action({ tool: "expand_comments", label: 2 }, { tool: "get_comment_context", label: 2 }),
+    finish, "draft", review);
+  const node = id => ({ id, body: "Comment " + id, author: "reader", replies: [] });
+  tools.feed = async feed => {
+    assert.equal(feed.sub, "popular");
+    return { posts: [page("a").post], after: null };
+  };
+  tools.read = async id => ({ ...page(id), comments: [node("target")] });
+  tools.replies = async (id, comment) => {
+    assert.deepEqual([id, comment], ["a", "target"]);
+    return [{ ...node("child"), parentId: comment }];
+  };
+  tools.context = async (id, comment) => {
+    assert.deepEqual([id, comment], ["a", "target"]);
+    return { ...page(id), comments: [{ ...node("parent"), replies: [node("target")] }] };
+  };
+  await runResearch(state, defaults, tools, signal);
+  assert.deepEqual(state.excerpts.map(e => e.comment), [undefined, "target", "child", "parent"]);
+  assert.equal(state.readAttempts, 3);
+});
+
+test("unshared Home, arbitrary feeds, cursors, IDs and post labels cannot initiate requests", async () => {
+  const state = startResearch("why", null);
+  const tools = fixture(action({ tool: "browse_feed", sub: "HoMe" }, { tool: "browse_feed", sub: "https://bad" },
+    { tool: "load_more_posts", index: 0 }), action({ tool: "read_thread", index: "abc" },
+    { tool: "get_comment_context", label: 1 }, { tool: "expand_comments", label: -1 }));
+  await assert.rejects(runResearch(state, { ...defaults, rounds: 2 }, tools, signal), /No evidence/);
+  assert.equal(state.searchAttempts + state.readAttempts, 0);
+});
+
+test("page summaries restrict rows to the viewport even below the loaded sample and omit private fields", async () => {
+  const rect = top => ({ top, bottom: top + 100, left: 0, right: 100, width: 100, height: 100 });
+  const root = {
+    getBoundingClientRect: () => rect(0),
+    querySelectorAll: () => [
+      { dataset: { animKey: "0" }, getBoundingClientRect: () => rect(-100) },
+      { dataset: { animKey: "109" }, getBoundingClientRect: () => rect(99) },
+    ],
+  };
+  const cards = Array.from({ length: 110 }, (_, i) => ({
+    ...page(String(i)).post, author: "do-not-share", vote: 1, saved: true, scoreHidden: true, score: 888,
+  }));
+  const listing = snapshot(root, { kind: "feed", name: "Home", sort: "hot" }, cards);
+  const inputs = [];
+  const complete = async (_, messages) => {
+    assert.doesNotMatch(messages[0].content, /do-not-share|vote|saved|888/);
+    inputs.push(JSON.parse(messages[0].content));
+    return "Found [1] [200]";
+  };
+  const result = await summarizePage(complete, "what's here?", listing, true);
+  assert.deepEqual(result.sources.map(s => s.post), ["109"]);
+  assert.equal(inputs[0].records.length, 1);
+  await summarizePage(complete, "what's here?", listing, false);
+  assert.equal(inputs[1].records.length, 100);
+  assert.equal(inputs[1].loaded, 110);
 });

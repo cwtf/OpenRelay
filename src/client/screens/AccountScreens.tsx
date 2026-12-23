@@ -3,7 +3,8 @@
 // submit_text / submit_link and newmessage layouts.
 
 import { isLemmyName } from "../lib/hybrid";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { snapshot, type ChatPageRef } from "../lib/chatPage";
 import { GALLERY_MAX, GALLERY_MIN, IMAGE_TYPES } from "../../providers/upload";
 import type {
   Friend,
@@ -173,7 +174,7 @@ const TIMES: Choice<Timeframe>[] = (
   ["hour", "day", "week", "month", "year", "all"] as const
 ).map((value) => ({ value, label: timeframeLabel[value] ?? value, icon: "clock" }));
 
-export const ProfileScreen = ({ user }: { user: string }) => {
+export const ProfileScreen = ({ user, chatPage }: { user: string; chatPage?: ChatPageRef }) => {
   const nav = useNav();
   const { prefs } = usePrefs();
   const account = useAccount();
@@ -188,6 +189,10 @@ export const ProfileScreen = ({ user }: { user: string }) => {
   const list = useListing(`${user}:${section}:${sort}:${time}`, (after) =>
     fetchUserListing(user, section, sort, time, after),
   );
+  const scroller = useRef<HTMLDivElement>(null);
+  useImperativeHandle(chatPage, () => () => PRIVATE_SECTIONS.has(section) || list.status === "loading" ? null :
+    snapshot(scroller.current, { kind: "profile", name: user, section, sort, timeframe: time },
+      list.items.filter(item => !isDeleted(item.type === "post" ? item.post.id : item.comment.id))));
 
   const loadAbout = useCallback(() => {
     fetchUserAbout(user)
@@ -292,7 +297,7 @@ export const ProfileScreen = ({ user }: { user: string }) => {
           </button>
         }
       />
-      <div className="scroller">
+      <div className="scroller" ref={scroller}>
         <div className="feed has-bottom-bar" data-layout={prefs.layout}>
           <div className="profile-head">
             <Avatar name={user} size="large" src={about?.icon} />

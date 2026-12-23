@@ -169,3 +169,5 @@
 .ai-run span { flex: 1; min-width: 0; }
 .ai-run button { flex: none; }
 .ai-log .ai-line { overflow-wrap: anywhere; }
+.ai-sharing { display: flex; align-items: center; gap: 6px; font-size: calc(13px * var(--ts)); margin-bottom: 6px; }
+.ai-compose .ai-sharing input { width: auto; flex: none; }

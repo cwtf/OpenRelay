@@ -9,10 +9,14 @@ import {
   askAI, completion, endpoint, listModels, providers, savedConfig,
   type ActiveThread, type AIConfig, type Source, type Turn,
 } from "../lib/ai";
-import { fetchPostToSave, fetchSearch, site } from "../lib/api";
+import { fetchContext, fetchFeed, fetchPostToSave, fetchReplies, fetchSearch, site } from "../lib/api";
+import { summarizePage, type ChatPageRef } from "../lib/chatPage";
+import { mutedCommunities } from "../lib/muted";
+import { mutedSet, hidesPost } from "../lib/muteState";
+import { isDeleted } from "../lib/deleted";
 import { chatLayout, clamp, type ChatPosition } from "../lib/chatLayout";
 import { useWindowSize } from "../lib/panes";
-import { readJson, removeKey, storedKeys, writeJson } from "../lib/storage";
+import { hiddenPosts, readJson, removeKey, storedKeys, writeJson } from "../lib/storage";
 import { defaults, runResearch, startResearch } from "../lib/research";
 import { ResearchControls, Trace, type Run } from "./ResearchControls";
 import { Icon } from "./Icon";
@@ -169,9 +173,12 @@ type Props = {
   hidden: boolean;
   thread: RefObject<ActiveThread | null>;
   postId?: string;
+  page: ChatPageRef;
+  pageKey: string;
+  listing: boolean;
 };
 
-export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
+export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, listing }: Props) {
   const nav = useNav();
   const { width, height } = useWindowSize();
   const [position, setPosition] = useState(() => readJson<ChatPosition | null>(POSITION, null));
@@ -183,7 +190,9 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
   const [pending, setPending] = useState("");
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
-  const [scope, setScope] = useState<"thread" | "chat" | "search" | "deep">("thread");
+  const [scope, setScope] = useState<"thread" | "chat" | "search" | "deep" | "page">("thread");
+  const [onlyVisible, setOnlyVisible] = useState(false);
+  const [sharePage, setSharePage] = useState(false);
   const [limits, setLimits] = useState(defaults);
   const [active, setActive] = useState<Run>();
   const [resume, setResume] = useState<Run>();
@@ -220,6 +229,7 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
   const reset = () => {
     stop();
     setTurns([]);
+    setSharePage(false);
     setActive(undefined);
     setResume(undefined);
     setSearch("");
@@ -242,10 +252,12 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
   useEffect(() => { reset(); setLimits(defaults); translationConnection(config ?? null); }, [config, archive]);
   useEffect(() => {
     setResume(undefined);
+    setSharePage(false);
+    setOnlyVisible(false);
     setScope("thread");
     setSearch("");
     setError("");
-  }, [postId]);
+  }, [postId, pageKey]);
   useLayoutEffect(() => {
     const dialog = panel.current;
     if (!dialog) return;
@@ -283,7 +295,13 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
   async function send(text: string, previous?: Run) {
     const value = text.trim();
     if (!config || job.current || !value) return;
-    const current = mode === "chat" ? null : thread.current;
+    const current = mode === "chat" || !postId ? null : thread.current;
+    const needsPage = mode === "page" || (mode === "deep" && sharePage && !previous);
+    const captured = needsPage && listing ? page.current?.() : undefined;
+    if (needsPage && !captured) {
+      setError("Open a loaded feed, search results or a public profile section to share this page.");
+      return;
+    }
     if (!previous && postId && mode !== "chat" && !current) {
       setError("Wait for the discussion to load, or select Chat only.");
       return;
@@ -311,7 +329,7 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
       const lookup = async (q: string) => (await fetchSearch("Home", q, "relevance")).posts;
       const investigate = () => {
         const run = { id: previous?.id ?? crypto.randomUUID(), limits, updated: Date.now(),
-          state: previous ? structuredClone(previous.state) : startResearch(value, current) };
+          state: previous ? structuredClone(previous.state) : startResearch(value, current, captured ?? undefined) };
         const checkpoint = () => {
           if (controller.signal.aborted) return;
           setActive({ ...run, state: structuredClone(run.state) });
@@ -322,9 +340,21 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
         return runResearch(run.state, limits, {
           model: (model, signal, output) => completion(host, { ...config, model: model || config.model }, signal, output),
           search: lookup, read: id => fetchPostToSave(id, "top", 80), checkpoint,
+          feed: async ({ sub, sort, timeframe, after }) => {
+            const name = site.name === "Lemmy" && sub === "all" ? "All" : sub;
+            if (site.isCommunity(name) && !site.validCommunityName(name) && name !== run.state.page?.feed?.sub)
+              throw new Error("Invalid community");
+            const result = await fetchFeed(name, sort, timeframe, after);
+            const muted = mutedSet(mutedCommunities());
+            return { ...result, posts: result.posts.filter(p => !hiddenPosts.has(p.id) && !isDeleted(p.id) &&
+              !hidesPost(muted, p.subreddit, name)) };
+          },
+          replies: async (post, comment, op) => (await fetchReplies(post, comment, "top", op)).replies,
+          context: (post, comment) => fetchContext(post, comment, "top", 5),
         }, controller.signal);
       };
-      const turn = mode === "deep" ? await investigate() : await askAI(completion(host, config, controller.signal), value, turns, current,
+      const turn = mode === "page" ? await summarizePage(completion(host, config, controller.signal), value, captured!, onlyVisible) :
+        mode === "deep" ? await investigate() : await askAI(completion(host, config, controller.signal), value, turns, current,
         mode === "search" ? {
           query: search.trim(),
           search: lookup,
@@ -401,7 +431,10 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
           <div className="ai-log" ref={log} role="log">
             <button className="ai-link" onClick={() => { stop(); setSettings(true); }}>{config.provider} · {config.model} <Icon name="chevronDown" size={16} /></button>
             {!turns.length && !pending && !error && <div className="ai-intro">
-              <strong>{mode === "thread" ? "Ask about this thread" : mode === "search" ? "Investigate related posts" : "Ask a question"}</strong>
+              <strong>{mode === "thread" ? "Ask about this thread" : mode === "search" ? "Investigate related posts" :
+                mode === "page" ? "Ask about this page" : "Ask a question"}</strong>
+              {mode === "page" && <button onClick={() => setQuestion("Summarize the main stories and recurring themes on this page.")}>
+                Summarize this page<Icon name="chevronRight" size={16} /></button>}
               {mode === "thread" && ["What did the original poster say later?", "Where do people disagree?", "Which replies give first-hand evidence?"].map(q =>
                 <button key={q} onClick={() => setQuestion(q)}>{q}<Icon name="chevronRight" size={16} /></button>)}
             </div>}
@@ -439,6 +472,10 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
           </div>
           <form className="ai-compose" onSubmit={e => { e.preventDefault(); void send(question, resume); }}>
             {resume && <small>Resuming saved evidence. Adjust limits above and send to continue.</small>}
+            {mode === "page" && <label className="ai-sharing"><input type="checkbox" checked={onlyVisible}
+              onChange={e => setOnlyVisible(e.target.checked)} /> Only cards in view</label>}
+            {mode === "deep" && listing && !resume && <label className="ai-sharing"><input type="checkbox" checked={sharePage}
+              onChange={e => setSharePage(e.target.checked)} /> Share this page and allow feed pagination</label>}
             {mode === "search" && <input type="search" aria-label="Search terms" maxLength={180} placeholder={"Search " + site.name + " for…"}
               value={search} onChange={e => setSearch(e.target.value)} />}
             <textarea aria-label="Chat message" placeholder={mode === "thread" ? "Ask about this thread…" : "Ask a question…"}
@@ -450,15 +487,18 @@ export function AIChat({ open, setOpen, hidden, thread, postId }: Props) {
               }} />
             <div className="ai-line">
               <select aria-label="Chat context" value={mode} disabled={!!pending}
-                onChange={e => { setResume(undefined); setScope(e.target.value as typeof scope); setError(""); }}>
+                onChange={e => { setResume(undefined); setSharePage(false); setScope(e.target.value as typeof scope); setError(""); }}>
                 {postId && <option value="thread">This thread</option>}
+                {listing && <option value="page">This page</option>}
                 <option value="chat">Chat only</option>
                 {!offlineMode && <option value="search">Investigate</option>}
                 {!offlineMode && <option value="deep">Deep research</option>}
               </select>
               <button className="ai-send" disabled={!question.trim() || !!pending} aria-label="Send message"><Icon name="up" size={20} /></button>
             </div>
-            <small>{mode === "deep" ? "AI sends its own searches to " + site.name + ". Shares titles and discussion excerpts" +
+            <small>{mode === "page" ? "Shares page details and " + (onlyVisible ? "visible" : "up to 100 loaded") +
+              " titles and excerpts with " + config.provider + ". No extra browsing." :
+              mode === "deep" ? "AI searches and browses " + site.name + ". Shares feed and discussion excerpts" +
               (postId && !resume ? " including this thread" : "") + " with " + config.provider + " over multiple calls." :
               mode === "search" ? "Searches " + site.name + ". Shares result titles and up to 3 related threads" + (postId ? " plus this thread" : "") + " with " + config.provider + "." :
               mode === "thread" ? "Shares post and loaded replies with " + config.provider + "." : "Sends recent chat to " + config.provider + "."}</small>
