@@ -186,8 +186,8 @@ export const SYNC_FOLDER_FILE = "openrelay-sync.json";
 /**
  * Cloud sync through a folder the viewer picks, which their own Dropbox,
  * OneDrive, Google Drive or Syncthing app keeps in sync: no sign-in, and
- * OpenRelay contacts no service. The host reads and writes only
- * `SYNC_FOLDER_FILE` in that folder. `version` is the file's content hash;
+ * OpenRelay contacts no service. The host restricts file names to
+ * `SYNC_FOLDER_FILE` and OpenRelay's media index and numbered parts. `version` is the file's content hash;
  * a write with an `ifVersion` the file no longer has answers "conflict".
  * Methods reject with `Error("folder-missing")` when the folder can't be
  * reached any more (moved, or access taken back).
@@ -195,10 +195,10 @@ export const SYNC_FOLDER_FILE = "openrelay-sync.json";
 export type SyncFolder = {
   /** Shows the system's folder picker. Call it from the click handler. Null if cancelled. */
   pick(): Promise<{ name: string } | null>;
-  read(): Promise<{ text: string; version: string } | null>;
+  read(media?: string): Promise<{ text: string; version: string } | null>;
   /** `ifVersion` null: only if there's no file yet. */
-  write(text: string, ifVersion: string | null): Promise<"ok" | "conflict">;
-  remove(): Promise<void>;
+  write(text: string, ifVersion: string | null, media?: string): Promise<"ok" | "conflict">;
+  remove(media?: string): Promise<void>;
   /** Forgets the folder (and gives up access to it). */
   forget(): Promise<void>;
 };

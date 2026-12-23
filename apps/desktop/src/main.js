@@ -532,7 +532,7 @@ ipcMain.handle("openrelay:cloud-secret-remove", async (event, provider) => {
 
 // Cloud sync through a synced folder (SyncFolder in src/hosts/types.ts): the
 // viewer picks a folder their own sync app keeps in sync, and only
-// SYNC_FILE in it is read or written. Its path is kept beside the tokens.
+// OpenRelay list and media files are accessible. Its path is kept beside the tokens.
 const SYNC_FILE = "openrelay-sync.json";
 const SYNC_FILE_MAX = 1024 * 1024;
 const syncHash = (text) => createHash("sha256").update(text).digest("hex");
@@ -544,9 +544,15 @@ async function syncFolder() {
   if (!info?.isDirectory()) throw new Error("folder-missing");
   return folder;
 }
-async function readSyncFile(folder) {
+function syncFilename(media) {
+  if (media === undefined) return SYNC_FILE;
+  if (typeof media !== "string" || !/^(?:index|[a-f0-9]{64}-[0-9]{1,2})$/.test(media))
+    throw new Error("Invalid media key");
+  return "openrelay-media-" + media + ".json";
+}
+async function readSyncFile(folder, filename) {
   try {
-    const text = await readFile(join(folder, SYNC_FILE), "utf8");
+    const text = await readFile(join(folder, filename), "utf8");
     if (text.length > SYNC_FILE_MAX) throw new Error("The sync file is too large");
     return { text, version: syncHash(text) };
   } catch (error) {
@@ -571,24 +577,25 @@ ipcMain.handle("openrelay:folder-pick", async (event) => {
   await saveCloud(data);
   return { name: basename(filePaths[0]) || filePaths[0] };
 });
-ipcMain.handle("openrelay:folder-read", async (event) => {
+ipcMain.handle("openrelay:folder-read", async (event, media) => {
   readerFrame(event);
-  return readSyncFile(await syncFolder());
+  return readSyncFile(await syncFolder(), syncFilename(media));
 });
-ipcMain.handle("openrelay:folder-write", async (event, text, ifVersion) => {
+ipcMain.handle("openrelay:folder-write", async (event, text, ifVersion, media) => {
   readerFrame(event);
   if (typeof text !== "string" || text.length > SYNC_FILE_MAX) throw new Error("Invalid file");
   const folder = await syncFolder();
-  const current = await readSyncFile(folder);
+  const filename = syncFilename(media);
+  const current = await readSyncFile(folder, filename);
   if ((current?.version ?? null) !== (ifVersion ?? null)) return "conflict";
-  const temp = join(folder, `.${SYNC_FILE}.tmp`);
+  const temp = join(folder, `.${filename}.tmp`);
   await writeFile(temp, text);
-  await rename(temp, join(folder, SYNC_FILE));
+  await rename(temp, join(folder, filename));
   return "ok";
 });
-ipcMain.handle("openrelay:folder-remove", async (event) => {
+ipcMain.handle("openrelay:folder-remove", async (event, media) => {
   readerFrame(event);
-  await rm(join(await syncFolder(), SYNC_FILE), { force: true });
+  await rm(join(await syncFolder(), syncFilename(media)), { force: true });
 });
 ipcMain.handle("openrelay:folder-forget", async (event) => {
   readerFrame(event);

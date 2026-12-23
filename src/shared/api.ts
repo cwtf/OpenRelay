@@ -322,6 +322,7 @@ export type Prefs = {
   autoplayGifs: boolean;
   /** Load comment GIFs from Giphy when Reddit has no copy of them. */
   giphyGifs: boolean;
+  keepSavedCopies: boolean;
   showThumbnails: boolean;
   /** Relay's "Compact Crosspost Layout": one link to the original instead of its card. */
   compactCrossposts: boolean;
@@ -361,6 +362,7 @@ export const DEFAULT_PREFS: Prefs = {
   reduceMotion: false,
   autoplayGifs: true,
   giphyGifs: true,
+  keepSavedCopies: true,
   showThumbnails: true,
   compactCrossposts: false,
   hideRead: false,

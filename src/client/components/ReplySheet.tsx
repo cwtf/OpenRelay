@@ -5,10 +5,11 @@
 // (or pasted), and the editor gets the Markdown that embeds them. GIFs and
 // images saved from comments (the viewer's Save) can be picked again.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { IMAGE_TYPES } from "../../providers/upload";
 import type { CommentNode, InlineMedia } from "../../shared/api";
-import { usePrefs } from "../app/prefs";
+import { SavedImage } from "./SavedImage";
+import { copyInfo, copyVersion, readSavedCopy, subscribeCopies } from "../lib/savedCopies";
 import { useNav } from "../app/nav";
 import { useAccount } from "../lib/account";
 import { useAccounts } from "../lib/accounts";
@@ -137,9 +138,9 @@ export const ReplySheet = ({
   const uploadFiles = useRef(new Map<string, File>());
   const latestText = useRef(text);
   latestText.current = text;
-  const { prefs } = usePrefs();
   const nav = useNav();
   const saved = useSavedMedia();
+  useSyncExternalStore(subscribeCopies, copyVersion);
   const [showSaved, setShowSaved] = useState(false);
   const message = parentId.startsWith("t4_") && !editing;
   const assist = useWritingAssist({
@@ -253,21 +254,24 @@ export const ReplySheet = ({
     upload(Promise.resolve(file), cursor());
   };
 
-  /**
-   * A saved GIF or image: on Reddit, an image from Reddit's image hosts is
-   * fetched and uploaded again as the viewer's own (`reuploads`); anything
-   * else goes in as Markdown (see `reuseOf`).
-   */
-  const reuse = (item: SavedMedia) => {
+  // Keep the native Giphy ID when supported. A local upload also works
+  // after the original is gone, if the community accepts animated files.
+  const reuse = (item: SavedMedia, asFile = false) => {
     if (uploading) return;
     const at = cursor();
     setShowSaved(false);
-    if (reuseSite === "Reddit" && canAttach && reuploads(item, allowed)) {
-      // Asked for in the click: the extension may ask for the image hosts.
-      const access = mediaAccess();
+    const local = copyInfo(item);
+    const redditImage = reuseSite === "Reddit" && canAttach && reuploads(item, allowed);
+    const gifFile = reuseSite === "Reddit" && canAttach && item.giphy && local &&
+      allowed?.includes("animated") && !allowed.includes("giphy");
+    if (asFile || redditImage || gifFile) {
+      // Only a link-only Reddit image needs a permission prompt on this click.
+      const access = !local && redditImage ? mediaAccess() : Promise.resolve(null);
       upload(
         access.then(async (fetcher) => {
-          if (!fetcher) throw new Error("OpenRelay can't fetch images from Reddit here.");
+          const file = await readSavedCopy(item);
+          if (file) return savedFile(file);
+          if (!fetcher) throw new Error("No local copy. Try Download missing copies.");
           return savedFile(await fetcher.fetch(item.url));
         }),
         at,
@@ -413,18 +417,15 @@ export const ReplySheet = ({
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => reuse(item)}
                       >
-                        {item.giphy && !prefs.giphyGifs ? (
-                          <span>GIF</span>
-                        ) : (
-                          <img
-                            src={item.url}
-                            alt=""
-                            loading="lazy"
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                          />
-                        )}
+                        <SavedImage item={item} />
                       </button>
+                      {canUpload && copyInfo(item) && (reuseSite === "Lemmy" ||
+                        (item.giphy && (!allowed || (allowed.includes("giphy") && allowed.includes("animated"))))) ? (
+                        <button type="button" className="btn is-text" disabled={uploading}
+                          onClick={() => reuse(item, true)}>
+                          Upload copy
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="reply-saved-forget"

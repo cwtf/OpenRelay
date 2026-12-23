@@ -114,9 +114,9 @@
     // viewer's own sync app (Dropbox, OneDrive, Syncthing…) keeps in sync.
     syncFolder: Object.freeze({
       pick: () => call("folder.pick"),
-      read: () => call("folder.read"),
-      write: (text, ifVersion) => call("folder.write", { text, ifVersion }),
-      remove: () => call("folder.remove").then(() => undefined),
+      read: (media) => call("folder.read", { media }),
+      write: (text, ifVersion, media) => call("folder.write", { text, ifVersion, media }),
+      remove: (media) => call("folder.remove", { media }).then(() => undefined),
       forget: () => call("folder.forget").then(() => undefined),
     }),
     // Cloud sync's sign-in: a Custom Tab, back at the app's own address. The

@@ -6,6 +6,13 @@
 import type { CloudProvider } from "../../hosts/types.ts";
 import { SYNC_FILE } from "./syncState.ts";
 
+/** Dedicated, bounded JSON files. Media names never come from a URL or filename. */
+export function syncFilename(media?: string) {
+  if (media === undefined) return SYNC_FILE;
+  if (!/^(?:index|[a-f0-9]{64}-[0-9]{1,2})$/.test(media)) throw new Error("Invalid media key");
+  return "openrelay-media-" + media + ".json";
+}
+
 export type RemoteFile = { text: string; version: string } | null;
 
 export type SyncBackend = {
@@ -45,13 +52,14 @@ const failed = async (response: Response): Promise<never> => {
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 
 /** Google Drive's hidden app folder (`drive.appdata`). */
-export function driveBackend(token: string, fetcher: Fetch = fetch): SyncBackend {
+export function driveBackend(token: string, fetcher: Fetch = fetch, media?: string): SyncBackend {
+  const filename = syncFilename(media);
   const API = "https://www.googleapis.com/drive/v3/files";
   const UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
   const find = async (): Promise<{ id: string; version: string } | null> => {
     const query = new URLSearchParams({
       spaces: "appDataFolder",
-      q: `name = '${SYNC_FILE}' and trashed = false`,
+      q: `name = '${filename}' and trashed = false`,
       fields: "files(id,version)",
       pageSize: "10",
     });
@@ -87,7 +95,7 @@ export function driveBackend(token: string, fetcher: Fetch = fetch): SyncBackend
       const boundary = `openrelay${Math.random().toString(36).slice(2)}`;
       const body =
         `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
-        JSON.stringify({ name: SYNC_FILE, parents: ["appDataFolder"] }) +
+        JSON.stringify({ name: filename, parents: ["appDataFolder"] }) +
         `\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${text}\r\n--${boundary}--`;
       const response = await call(fetcher, `${UPLOAD}?uploadType=multipart`, {
         method: "POST",
@@ -109,8 +117,9 @@ export function driveBackend(token: string, fetcher: Fetch = fetch): SyncBackend
 }
 
 /** OneDrive's app folder, Apps/OpenRelay (`Files.ReadWrite.AppFolder`). */
-export function oneDriveBackend(token: string, fetcher: Fetch = fetch): SyncBackend {
-  const item = `https://graph.microsoft.com/v1.0/me/drive/special/approot:/${SYNC_FILE}`;
+export function oneDriveBackend(token: string, fetcher: Fetch = fetch, media?: string): SyncBackend {
+  const filename = syncFilename(media);
+  const item = `https://graph.microsoft.com/v1.0/me/drive/special/approot:/${filename}`;
   return {
     async read() {
       const meta = await call(fetcher, `${item}?select=eTag`, { headers: bearer(token) });
@@ -143,8 +152,9 @@ export function oneDriveBackend(token: string, fetcher: Fetch = fetch): SyncBack
 }
 
 /** Dropbox's app folder, Apps/OpenRelay (an App folder app). */
-export function dropboxBackend(token: string, fetcher: Fetch = fetch): SyncBackend {
-  const path = `/${SYNC_FILE}`;
+export function dropboxBackend(token: string, fetcher: Fetch = fetch, media?: string): SyncBackend {
+  const filename = syncFilename(media);
+  const path = `/${filename}`;
   const notFound = async (response: Response) =>
     response.status === 409 && /not_found/.test(await response.clone().text().catch(() => ""));
   return {
@@ -251,8 +261,10 @@ export function githubBackend(
   repo: string,
   device: string,
   fetcher: Fetch = fetch,
+  media?: string,
 ): SyncBackend {
-  const url = `https://api.github.com/repos/${repo}/contents/${SYNC_FILE}`;
+  const filename = syncFilename(media);
+  const url = `https://api.github.com/repos/${repo}/contents/${filename}`;
   const current = async (): Promise<{ content: string; sha: string } | null> => {
     const response = await call(fetcher, url, { headers: githubHeaders(token) });
     if (response.status === 404) return null;
@@ -281,6 +293,7 @@ export function githubBackend(
       return response.ok ? "ok" : failed(response);
     },
     async remove() {
+      await checkPrivateRepo(token, repo, fetcher);
       const file = await current();
       if (!file) return;
       const response = await call(fetcher, url, {
@@ -296,18 +309,18 @@ export function githubBackend(
 export function backendFor(
   provider: CloudProvider,
   token: string,
-  options: { repo?: string; device: string },
+  options: { repo?: string; device: string; media?: string },
   fetcher: Fetch = fetch,
 ): SyncBackend {
   switch (provider) {
     case "google":
-      return driveBackend(token, fetcher);
+      return driveBackend(token, fetcher, options.media);
     case "microsoft":
-      return oneDriveBackend(token, fetcher);
+      return oneDriveBackend(token, fetcher, options.media);
     case "dropbox":
-      return dropboxBackend(token, fetcher);
+      return dropboxBackend(token, fetcher, options.media);
     case "github":
       if (!options.repo) throw new SyncError("no-repo", "No repository picked");
-      return githubBackend(token, options.repo, options.device, fetcher);
+      return githubBackend(token, options.repo, options.device, fetcher, options.media);
   }
 }

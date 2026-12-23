@@ -1,4 +1,7 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { SavedImage } from "../components/SavedImage";
+import { copyInfo, copyVersion, subscribeCopies } from "../lib/savedCopies";
+import { offlineMode } from "../../extension/bridge";
 import { useNav } from "../app/nav";
 import { usePrefs } from "../app/prefs";
 import { Icon } from "../components/Icon";
@@ -11,12 +14,15 @@ import { useLongPress } from "../lib/gestures";
 import { copyText } from "../lib/platform";
 import {
   isAnimated,
+  redditHosted,
   redditTakes,
   savedKey,
   savedSource,
   type SavedMedia,
 } from "../lib/savedMedia";
 import {
+  downloadCopies,
+  useCopySummary,
   forgetAllSaved,
   forgetSaved,
   isSaved,
@@ -41,28 +47,21 @@ const kindOf = (item: SavedMedia): string => (isAnimated(item) ? "GIF" : "Image"
 
 /** What a reply on this site does with the item, for its sheet. */
 const reuseNote = (item: SavedMedia): string => {
-  if (site.name === "Lemmy") return "Lemmy replies show it inline.";
+  if (site.name === "Lemmy") return "Lemmy embeds the link. Choose Upload copy in a reply to use the local file.";
   if (item.giphy)
-    return "Reddit replies show it inline where the community takes Giphy GIFs in comments, and link to it elsewhere.";
+    return "Reddit uses the Giphy ID where allowed. A local copy can also be uploaded where GIF uploads are allowed.";
   return redditTakes(item)
     ? `Reddit replies upload it again as yours where the community takes ${isAnimated(item) ? "GIFs" : "images"} in comments, and link to it elsewhere.`
     : "Reddit replies don't offer it: they take only Giphy GIFs and images from Reddit's own hosts.";
 };
 
-/** A Giphy GIF shows only with Load GIFs from Giphy on, as in the composer. */
-const Thumb = ({ item }: { item: SavedMedia }) => {
-  const { prefs } = usePrefs();
-  return item.giphy && !prefs.giphyGifs ? (
-    <span className="saved-tile-text">GIF</span>
-  ) : (
-    <img src={item.url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" />
-  );
-};
-
 const SavedItemSheet = ({ item, onClosed }: { item: SavedMedia; onClosed: () => void }) => {
   const nav = useNav();
   const { prefs } = usePrefs();
+  useSyncExternalStore(subscribeCopies, copyVersion);
+  const local = copyInfo(item);
   const meta = [
+    local ? "On this device" : "Link only",
     item.savedAt ? `Saved ${age(item.savedAt)} ago` : "",
     item.width && item.height ? `${item.width} × ${item.height}` : "",
   ].filter(Boolean);
@@ -71,20 +70,20 @@ const SavedItemSheet = ({ item, onClosed }: { item: SavedMedia; onClosed: () => 
       {(close) => (
         <>
           <div className="saved-sheet-preview">
-            <Thumb item={item} />
+            <SavedImage item={item} />
           </div>
           {meta.length ? <p className="saved-sheet-meta">{meta.join(" · ")}</p> : null}
           <p className="saved-sheet-note">
             <Icon name="info" size={20} />
             <span>{reuseNote(item)}</span>
           </p>
-          {!item.giphy || prefs.giphyGifs ? (
+          {(!item.giphy || prefs.giphyGifs) && (!offlineMode || local) ? (
             <SheetItem
               icon="zoom"
               label="View full size"
               onClick={() => {
                 close();
-                const media = item.mp4
+                const media = !local && item.mp4
                   ? { url: item.url, mp4: item.mp4, width: item.width, height: item.height }
                   : undefined;
                 nav.openMedia({
@@ -93,6 +92,13 @@ const SavedItemSheet = ({ item, onClosed }: { item: SavedMedia; onClosed: () => 
                   sourceUrl: item.url,
                 });
               }}
+            />
+          ) : null}
+          {!local && (!item.giphy || prefs.giphyGifs) && (!offlineMode || redditHosted(item)) ? (
+            <SheetItem
+              icon="download"
+              label={offlineMode ? "Recover from offline posts" : "Save a local copy"}
+              onClick={() => { downloadCopies([item]); close(); }}
             />
           ) : null}
           <SheetItem
@@ -155,7 +161,7 @@ const SavedTile = ({
         else onSelect();
       }}
     >
-      <Thumb item={item} />
+      <SavedImage item={item} />
       {selected !== undefined ? (
         <span className="saved-tile-check" aria-hidden>
           {selected ? <Icon name="check" size={16} /> : null}
@@ -208,7 +214,7 @@ export const SaveBodyMediaSheet = ({
                   )
                 }
               >
-                <Thumb item={item} />
+                <SavedImage item={item} />
                 <span className="saved-tile-check" aria-hidden>
                   {saved ? <Icon name="check" size={16} /> : null}
                 </span>
@@ -232,6 +238,7 @@ export const SaveBodyMediaSheet = ({
 export const SavedMediaScreen = () => {
   const nav = useNav();
   const saved = useSavedMedia();
+  const copies = useCopySummary();
   const [show, setShow] = useState<Show>("all");
   // The keys picked while selecting; null when not selecting.
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
@@ -263,7 +270,7 @@ export const SavedMediaScreen = () => {
     const items = saved.filter((item) => picked.has(savedKey(item)));
     confirm(
       `Remove ${plural(items.length, "item")} from saved?`,
-      "They stay wherever they were posted; only your saved list changes.",
+      "Their local copies will also be removed. The originals stay where they were posted.",
       () => {
         forgetSaved(...items);
         setPicked(null);
@@ -324,7 +331,7 @@ export const SavedMediaScreen = () => {
           onClick: () =>
             confirm(
               "Remove all saved GIFs and images?",
-              `${plural(saved.length, "item")} will be removed from your saved list. They stay wherever they were posted.`,
+              `${plural(saved.length, "item")} will be removed from your saved list. Their local copies will also be removed.`,
               forgetAllSaved,
             ),
         },
@@ -351,6 +358,15 @@ export const SavedMediaScreen = () => {
                 </button>
               ))}
             </nav>
+            <div className="saved-local" aria-live="polite">
+              <span>{copies.summary}</span>
+              {copies.missing || copies.progress ? (
+                <button type="button" className="btn is-text" disabled={!!copies.progress}
+                  onClick={copies.download}>
+                  {copies.progress || copies.action}
+                </button>
+              ) : null}
+            </div>
             <div className="saved-grid">
               {shown.map((item) => (
                 <SavedTile

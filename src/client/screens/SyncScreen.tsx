@@ -17,6 +17,7 @@ import {
   listGitHubRepos,
   pasteGitHubToken,
   pickGitHubRepo,
+  setSyncMedia,
   setSyncOnOpen,
   startGitHub,
   syncErrorText,
@@ -62,7 +63,7 @@ function showOutcome(nav: Nav, outcome: SyncOutcome): void {
   if (outcome.kind === "choose")
     nav.openSheet((onClosed) => <FirstSyncSheet outcome={outcome} onClosed={onClosed} />);
   else if (outcome.kind === "done")
-    toast(outcome.changes ? `Synced with ${provider} · ${outcome.summary}` : `Synced with ${provider}`);
+    toast(outcome.changes || syncState().mediaFiles ? `Synced with ${provider} · ${outcome.summary}` : `Synced with ${provider}`);
   else toast(syncErrorText(outcome.reason));
 }
 
@@ -114,7 +115,7 @@ const ChooseView = () => {
             <Icon name="star" size={20} />
             <span className="label">
               Saved GIFs and images
-              <small>The links only, up to 200</small>
+              <small>Up to 200 links. File sync is optional after connecting.</small>
             </span>
           </div>
         </div>
@@ -147,8 +148,8 @@ const ChooseView = () => {
         <div className="account-note">
           <Icon name="lock" size={20} />
           <span>
-            A synced folder needs no sign-in: OpenRelay writes one file there, and your own sync
-            app carries it to your other devices. A service is contacted only when OpenRelay syncs,
+            A synced folder needs no sign-in: OpenRelay writes its list and optional media files there, and your own sync
+            app carries them to your other devices. A service is contacted only when OpenRelay syncs,
             and only its own folder or repository; the sign-in stays on this device and your
             password is never seen.
           </span>
@@ -221,10 +222,18 @@ const ConnectedView = () => {
           value={sync.onOpen}
           onChange={setSyncOnOpen}
         />
+        <Toggle
+          label="Sync media files across devices"
+          hint={sync.busy ? "Wait for sync to finish before changing this" :
+            "Upload and restore local copies on sync. Uses extra data and storage. Turning off leaves existing backups in place."}
+          value={sync.mediaFiles}
+          onChange={(value) => { if (!sync.busy) setSyncMedia(value); }}
+        />
         <div className="sheet-section">Service</div>
         <button
           type="button"
           className="sheet-item"
+          disabled={sync.busy}
           data-ripple
           onClick={() => void disconnect()}
         >
@@ -239,6 +248,7 @@ const ConnectedView = () => {
         <button
           type="button"
           className="sheet-item"
+          disabled={sync.busy}
           data-ripple
           onClick={() =>
             void disconnect().then(() =>
@@ -255,6 +265,7 @@ const ConnectedView = () => {
         <button
           type="button"
           className="sheet-item is-danger"
+          disabled={sync.busy}
           data-ripple
           onClick={() =>
             nav.openSheet((onClosed) => (
@@ -265,7 +276,7 @@ const ConnectedView = () => {
           <Icon name="trash" />
           <span className="label">
             Delete synced data
-            <span className="hint">Removes the file from {where} for every device</span>
+            <span className="hint">Removes the list and media backups from {where}</span>
           </span>
         </button>
       </div>
@@ -274,12 +285,11 @@ const ConnectedView = () => {
 };
 
 const DeleteSyncSheet = ({ name, onClosed }: { name: string; onClosed: () => void }) => (
-  <Sheet title={`Delete the lists in ${name}?`} onClosed={onClosed}>
+  <Sheet title={`Delete synced lists and media in ${name}?`} onClosed={onClosed}>
     {(close) => (
       <>
         <p className="sheet-text">
-          Other devices keep their own lists, and put them back the next time they sync. This device
-          keeps its lists too.
+          Each device keeps its own list and local files. Syncing again may put them back.
         </p>
         <SheetItem
           icon="trash"
@@ -544,7 +554,7 @@ export const SyncGitHubScreen = () => {
             <p className="sheet-text">
               Create one (for example <code>openrelay-sync</code>)
               {deviceFlow ? " and install OpenRelay's GitHub app on that repository only" : ""}.
-              OpenRelay reads and writes one file there.
+              OpenRelay reads and writes its list and optional media files there.
             </p>
             {repos?.length ? (
               <div className="sync-repos" role="radiogroup" aria-label="Repository">

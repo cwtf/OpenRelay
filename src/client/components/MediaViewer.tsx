@@ -26,6 +26,7 @@ import {
   redditUrl,
   toast,
 } from '../lib/platform';
+import { useCopyUrl } from './SavedImage';
 import type { SavedMedia } from '../lib/savedMedia';
 import {
   isSaved,
@@ -78,6 +79,7 @@ const ImagePage = ({
   fallbackUrl,
 }: PageProps) => {
   const stage = useRef<HTMLDivElement | null>(null);
+  const copyUrl = useCopyUrl(item.kind === 'image' && item.url === item.save?.url ? item.save : undefined, true);
   const t = useRef<Transform>({ ...IDENTITY });
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<{
@@ -316,7 +318,7 @@ const ImagePage = ({
     >
       {item.kind === 'image' && state !== 'error' ? (
         <img
-          src={item.url}
+          src={item.url === item.save?.url ? copyUrl : item.url}
           alt=""
           decoding="async"
           draggable={false}
@@ -812,7 +814,7 @@ export const MediaViewer = ({ spec, onClosed }: MediaViewerProps) => {
               className="icon-btn"
               aria-label="Download image"
               title="Download image"
-              onClick={() => void downloadImage(current.url)}
+              onClick={() => void downloadImage(current.url, current.save)}
             >
               <Icon name="download" />
             </button>

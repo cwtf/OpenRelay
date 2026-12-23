@@ -2,6 +2,9 @@ import { safeUrl } from "../../providers/reddit/reddit";
 import { site } from "./api";
 import { redditVideo, redditVideoId } from "./video";
 import { readerHost } from "../../hosts/reader";
+import { decodeImage } from "../../providers/upload";
+import { readSavedCopy } from "./savedCopies";
+import type { SavedMedia } from "./savedMedia";
 import type { Downloads } from "../../hosts/types";
 
 export const toast = (text: string): void => {
@@ -53,14 +56,19 @@ const fileName = (url: string): { filename?: string } => {
  * Saves an image through the host, by URL. Reddit's image hosts send no CORS
  * headers, so the reader can't fetch the file itself.
  */
-export async function downloadImage(value: string): Promise<void> {
+export async function downloadImage(value: string, item?: SavedMedia): Promise<void> {
   const url = safeUrl(value);
   if (!url) return;
   try {
     const downloads = await allowDownloads(
       "Downloads not allowed. Right-click the image to save it",
     );
-    if (downloads) await downloads.save({ url, ...fileName(url) });
+    if (!downloads) return;
+    const local = item?.url === value ? await readSavedCopy(item).catch(() => null) : null;
+    if (local) {
+      const { bytes, name, type } = decodeImage(local);
+      await downloads.save({ data: bytes, filename: name, type });
+    } else await downloads.save({ url, ...fileName(url) });
   } catch {
     toast("Download is not available here");
   }

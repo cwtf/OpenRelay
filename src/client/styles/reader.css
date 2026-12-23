@@ -4384,6 +4384,13 @@ button.appbar-title {
   position: relative;
 }
 
+.reply-saved-item > .btn {
+  width: 100%;
+  padding: 4px 0;
+  font-size: 12px;
+  white-space: normal;
+}
+
 .reply-saved-pick {
   display: grid;
   place-items: center;
@@ -4441,6 +4448,16 @@ button.appbar-title {
 /* Saved GIFs & images: the composer's list, to look through and prune. */
 .saved-filters {
   padding: 10px 12px;
+}
+
+.saved-local {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px 8px;
+  color: var(--text-2);
+  font-size: 13px;
 }
 
 .saved-grid {

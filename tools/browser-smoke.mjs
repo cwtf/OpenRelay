@@ -134,9 +134,15 @@ await context.route(/^https:\/\/reddit-uploaded-media\.s3-accelerate\.amazonaws\
     body: "",
   });
 });
+const gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
+let deleted = false;
+await context.route("https://i.giphy.com/media/fixturegif/giphy.gif", (route) =>
+  route.fulfill({ contentType: "image/gif", headers: { "access-control-allow-origin": "*" }, body: gif }),
+);
 /** Reddit's image hosts, fetched by the extension for a saved image. */
 await context.route(/^https:\/\/(i|preview)\.redd\.it\//, (route) =>
-  route.fulfill({ contentType: "image/png", body: png }),
+  deleted && route.request().url().endsWith("/newasset1.png")
+    ? route.fulfill({ status: 404 }) : route.fulfill({ contentType: "image/png", body: png }),
 );
 await context.route(/^https:\/\/(www|old)\.reddit\.com\//, async (route) => {
   const url = new URL(route.request().url());
@@ -579,6 +585,10 @@ try {
   await app.locator(".toast", { hasText: "Saved for replies" }).last().waitFor();
   await page.keyboard.press("Escape");
   await app.locator(".viewer").waitFor({ state: "detached" });
+  await app.waitForFunction(async () => {
+    const key = "openrelay:saved-copy:giphy:fixturegif";
+    return !!(await chrome.storage.local.get(key))[key];
+  });
   // Keep the picked file visible after the composer closes, then switch to Reddit's copy.
   box = await openReply();
   await app.locator('input[type="file"]').setInputFiles({ name: "only.png", mimeType: "image/png", buffer: png });
@@ -626,12 +636,12 @@ try {
   assert.equal(writes.at(-1).path, "/svc/shreddit/graphql");
   assert.equal(uploads.length, uploadsBefore + 1);
   assert.ok(uploads.at(-1).body.includes('filename="image.png"'));
-  // The Giphy GIF r/test doesn't take goes in as a link.
+  // r/test allows animated uploads but not Giphy IDs. Use the preserved GIF.
   await box.fill("");
   await app.getByRole("button", { name: "Saved GIFs and images" }).click();
   await app.getByRole("button", { name: "Add this GIF" }).click();
-  await app.waitForFunction(() => document.querySelector("textarea")?.value.includes("[GIF]("));
-  assert.equal(await box.inputValue(), "[GIF](https://i.giphy.com/media/fixturegif/giphy.gif)\n\n");
+  await app.waitForFunction(() => document.querySelector("textarea")?.value.includes("![gif]("));
+  assert.ok(uploads.at(-1).body.includes('filename="image.gif"'));
   await box.fill("");
   // Manage, in the composer's Saved panel, opens the saved list in the
   // composer's order (newest first): filter, reorder, remove.
@@ -642,7 +652,9 @@ try {
   const tileImages = () => tiles.evaluateAll((els) => els.map((el) => el.querySelector("img")?.src ?? "GIF"));
   await tiles.first().waitFor();
   const giphy = "https://i.giphy.com/media/fixturegif/giphy.gif";
-  assert.deepEqual(await tileImages(), [giphy, "https://i.redd.it/upload.png", linkedUpload, linkedOther]);
+  await tiles.first().locator('img[src^="blob:"]').waitFor();
+  const localGif = (await tileImages())[0];
+  assert.deepEqual(await tileImages(), [localGif, "https://i.redd.it/upload.png", linkedUpload, linkedOther]);
   await app.getByRole("button", { name: "GIFs · 1" }).click();
   assert.equal(await tiles.count(), 1);
   await app.getByRole("button", { name: "All · 4" }).click();
@@ -650,7 +662,9 @@ try {
   await app.locator(".sheet-title", { hasText: "Image from Reddit" }).waitFor();
   await app.getByRole("button", { name: "Move to front" }).click();
   await app.locator(".sheet").waitFor({ state: "detached" });
-  assert.deepEqual(await tileImages(), [linkedOther, giphy, "https://i.redd.it/upload.png", linkedUpload]);
+  await tiles.nth(1).locator('img[src^="blob:"]').waitFor();
+  assert.deepEqual((await tileImages()).map((url) => url.startsWith("blob:") ? "local" : url),
+    [linkedOther, "local", "https://i.redd.it/upload.png", linkedUpload]);
   await app.getByRole("button", { name: "Select", exact: true }).click();
   await tiles.nth(1).click();
   await tiles.nth(3).click();
@@ -696,9 +710,27 @@ try {
       ["newasset1", newUpload],
     ],
   );
+  await app.getByRole("button", { name: "Download missing copies" }).click();
+  await app.getByText("3 of 3 on this device", { exact: false }).waitFor();
+  deleted = true;
+  await tiles.last().click();
+  await app.getByRole("button", { name: "View full size" }).click();
+  await app.locator('.viewer img[src^="blob:"]').evaluate((img) => img.decode());
+  await page.keyboard.press("Escape");
+  await app.locator(".viewer").waitFor({ state: "detached" });
   await page.screenshot({ path: resolve(out, "saved-media.png") });
   await app.locator(".screen").last().getByRole("button", { name: "Back" }).click();
   await app.locator(".saved-grid").waitFor({ state: "detached" });
+  box = await openReply();
+  await app.getByRole("button", { name: "Saved GIFs and images" }).click();
+  await app.locator(".reply-saved-pick").last().click();
+  await app.waitForFunction(() => document.querySelector("textarea")?.value.includes("![img]("));
+  assert.ok(uploads.at(-1).body.includes(png.toString("latin1")));
+  await box.fill("");
+  await app.getByRole("button", { name: "Cancel" }).click();
+  await app.locator(".has-sheet").waitFor({ state: "detached" });
+  await app.locator(".sheet").waitFor({ state: "detached" });
+  await app.locator('[data-cid="t1_c1"]').evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
   // Relay's swipe actions: drag a comment left to reveal its actions.
   const swipeLeft = async (locator, stepDelay = 0) => {
     const box = await locator.boundingBox();
@@ -1220,7 +1252,7 @@ try {
   assert.equal(await page.locator("body").evaluate((el) => el.inert), false);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: real extension injection, loaded-page feed, comments, dual-pane full screen, Relay-style collapse, replying (format bar, preview, drafts, an attached image uploaded via new Reddit's GraphQL lease to S3 and sent as richtext, a comment's GIF and Reddit-hosted images saveable from the viewer on Reddit, a saved Reddit image fetched and uploaded again, the GIF as a link where the community takes no Giphy GIFs), the saved list from the composer's Manage (filter, move to front, remove several, edit as text), Relay swipe actions on posts and comments (drag, swipe back, trackpad, vote, save, parent), settings persistence with third-party storage blocked, navigation drawer, Relay community header (subscribe, sidebar, mods, wiki), subreddit search sheet with subscriptions and live Reddit search, profile and community pictures, post search via Reddit's HTML search when JSON search is refused, direct links, native toggle, excluded routes, signed-out reading from new Reddit's HTML pieces when JSON is blocked (post, comments, deferred comments, replies by cursor, the feed's next page), blocked-JSON fallback; no page errors.",
+    "PASS: real extension injection, loaded-page feed, comments, dual-pane full screen, Relay-style collapse, replying (format bar, preview, drafts, an attached image uploaded via new Reddit's GraphQL lease to S3 and sent as richtext, a comment's GIF and Reddit-hosted images saveable from the viewer on Reddit, a saved Reddit image fetched and uploaded again, a saved GIF uploaded where the community allows animated files, local viewing and re-upload after the source is deleted), the saved list from the composer's Manage (filter, move to front, remove several, edit as text), Relay swipe actions on posts and comments (drag, swipe back, trackpad, vote, save, parent), settings persistence with third-party storage blocked, navigation drawer, Relay community header (subscribe, sidebar, mods, wiki), subreddit search sheet with subscriptions and live Reddit search, profile and community pictures, post search via Reddit's HTML search when JSON search is refused, direct links, native toggle, excluded routes, signed-out reading from new Reddit's HTML pieces when JSON is blocked (post, comments, deferred comments, replies by cursor, the feed's next page), blocked-JSON fallback; no page errors.",
   );
 } finally {
   await context.close();

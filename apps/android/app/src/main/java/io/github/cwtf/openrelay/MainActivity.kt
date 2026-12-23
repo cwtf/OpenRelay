@@ -517,7 +517,7 @@ class MainActivity : ComponentActivity() {
     /**
      * `ReaderHost.syncFolder`: a folder picked with Android's own picker (any
      * app's, such as Dropbox's, OneDrive's or Syncthing's), kept with a
-     * persisted grant. Only [SYNC_FILE] in it is read or written.
+     * persisted grant. Only OpenRelay list and media files are accessible.
      */
     private fun handleFolder(method: String, args: JSONObject, done: (Any?, Exception?) -> Unit) {
         if (method == "folder.pick") {
@@ -539,16 +539,22 @@ class MainActivity : ComponentActivity() {
         }
         saves.execute {
             try {
+                val filename = if (args.has("media")) {
+                    val media = args.getString("media")
+                    require(media.matches(Regex("index|[a-f0-9]{64}-[0-9]{1,2}"))) { "Invalid media key" }
+                    "openrelay-media-$media.json"
+                } else SYNC_FILE
                 done(
                     when (method) {
-                        "folder.read" -> readSyncFile(syncFolder())?.let {
+                        "folder.read" -> readSyncFile(syncFolder(), filename)?.let {
                             JSONObject().put("text", it.first).put("version", it.second)
                         }
                         "folder.write" -> writeSyncFile(
+                            filename,
                             args.optString("text"),
                             if (args.isNull("ifVersion")) null else args.optString("ifVersion"),
                         )
-                        "folder.remove" -> syncFile(syncFolder())?.let {
+                        "folder.remove" -> syncFile(syncFolder(), filename)?.let {
                             DocumentsContract.deleteDocument(contentResolver, it)
                         }.let { JSONObject.NULL }
                         "folder.forget" -> {
@@ -585,7 +591,7 @@ class MainActivity : ComponentActivity() {
         DocumentsContract.getTreeDocumentId(tree).substringAfterLast(':').substringAfterLast('/').ifEmpty { "Folder" }
 
     /** The sync file's document in the folder, or null if there's none. */
-    private fun syncFile(tree: Uri): Uri? {
+    private fun syncFile(tree: Uri, filename: String): Uri? {
         val parent = DocumentsContract.getTreeDocumentId(tree)
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent)
         val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
@@ -596,28 +602,28 @@ class MainActivity : ComponentActivity() {
         } ?: throw IllegalStateException("folder-missing")
         cursor.use {
             while (it.moveToNext())
-                if (it.getString(1) == SYNC_FILE) return DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0))
+                if (it.getString(1) == filename) return DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0))
         }
         return null
     }
 
-    private fun readSyncFile(tree: Uri): Pair<String, String>? {
-        val file = syncFile(tree) ?: return null
+    private fun readSyncFile(tree: Uri, filename: String): Pair<String, String>? {
+        val file = syncFile(tree, filename) ?: return null
         val bytes = contentResolver.openInputStream(file)?.use { it.readBytes() } ?: return null
         require(bytes.size <= SYNC_FILE_MAX) { "The sync file is too large" }
         val text = String(bytes, Charsets.UTF_8)
         return text to sha256(text)
     }
 
-    private fun writeSyncFile(text: String, ifVersion: String?): String {
+    private fun writeSyncFile(filename: String, text: String, ifVersion: String?): String {
         require(text.length <= SYNC_FILE_MAX) { "Invalid file" }
         val tree = syncFolder()
-        if (readSyncFile(tree)?.second != ifVersion) return "conflict"
-        val file = syncFile(tree) ?: DocumentsContract.createDocument(
+        if (readSyncFile(tree, filename)?.second != ifVersion) return "conflict"
+        val file = syncFile(tree, filename) ?: DocumentsContract.createDocument(
             contentResolver,
             DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)),
             "application/json",
-            SYNC_FILE,
+            filename,
         ) ?: throw IllegalStateException("folder-missing")
         contentResolver.openOutputStream(file, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
             ?: throw IllegalStateException("folder-missing")

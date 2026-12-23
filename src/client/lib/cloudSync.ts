@@ -20,8 +20,9 @@ import {
   type CloudTokens,
   type DeviceCode,
 } from "./cloudAuth";
-import { age } from "./format";
-import { replaceSaved, savedMedia } from "./savedMediaStore";
+import { age, plural } from "./format";
+import { deleteSyncedCopies, syncCopies, type MediaBackend } from "./syncCopies";
+import { isSaved, replaceSaved, savedMedia } from "./savedMediaStore";
 import { readJson, writeJson } from "./storage";
 import {
   SyncError,
@@ -71,6 +72,7 @@ export type SyncState = {
   /** A synced folder: its name, as the host shows it. */
   folder: string | null;
   onOpen: boolean;
+  mediaFiles: boolean;
   /** What the service held after this device's last sync; null before the first. */
   base: SyncLists | null;
   lastSyncedAt: number;
@@ -83,6 +85,7 @@ const DEFAULTS: SyncState = {
   repo: null,
   folder: null,
   onOpen: false,
+  mediaFiles: false,
   base: null,
   lastSyncedAt: 0,
   lastResult: "",
@@ -98,6 +101,7 @@ const parseState = (value: unknown): SyncState => {
     repo: typeof entry.repo === "string" ? entry.repo : null,
     folder: typeof entry.folder === "string" ? entry.folder : null,
     onOpen: entry.onOpen === true,
+    mediaFiles: entry.mediaFiles === true,
     base: entry.base && typeof entry.base === "object" ? parseLists(entry.base) : null,
     lastSyncedAt: typeof entry.lastSyncedAt === "number" ? entry.lastSyncedAt : 0,
     lastResult: typeof entry.lastResult === "string" ? entry.lastResult : "",
@@ -152,6 +156,7 @@ export const cloudServices = (): SyncService[] => {
 export const lastSynced = (at: number): string =>
   at ? (age(at) === "now" ? "Synced just now" : `Synced ${age(at)} ago`) : "Not synced yet";
 
+export const setSyncMedia = (mediaFiles: boolean): void => update({ mediaFiles });
 export const setSyncOnOpen = (onOpen: boolean): void => update({ onOpen });
 
 /** How this device is named in the file and in GitHub's commits. */
@@ -207,7 +212,7 @@ async function accessToken(auth: CloudAuth, provider: CloudProvider): Promise<st
 export type ConnectResult = "connected" | "declined" | "failed" | "unavailable";
 
 const connected = (provider: SyncService, repo: string | null = null, folder: string | null = null) =>
-  update({ provider, repo, folder, base: null, lastSyncedAt: 0, lastResult: "", lastError: "" });
+  update({ provider, repo, folder, mediaFiles: false, base: null, lastSyncedAt: 0, lastResult: "", lastError: "" });
 
 /**
  * Picks the synced folder with the system's picker. Call it straight from
@@ -330,7 +335,7 @@ export async function disconnect(): Promise<void> {
   const { provider } = syncState();
   if (provider === "folder") await folderHost()?.forget().catch(() => undefined);
   else if (provider) await host()?.secrets.remove(provider).catch(() => undefined);
-  update({ provider: null, repo: null, folder: null, base: null, lastSyncedAt: 0, lastResult: "", lastError: "" });
+  update({ provider: null, repo: null, folder: null, mediaFiles: false, base: null, lastSyncedAt: 0, lastResult: "", lastError: "" });
 }
 
 /** This device's lists. */
@@ -370,13 +375,28 @@ const errorText: Record<Exclude<SyncOutcome, { kind: "done" | "choose" }>["reaso
 
 export const syncErrorText = (reason: keyof typeof errorText): string => errorText[reason];
 
-async function backend(state: SyncState): Promise<SyncBackend | null> {
-  if (state.provider === "folder") return folderHost();
+async function backend(state: SyncState): Promise<(SyncBackend & { media: MediaBackend }) | null> {
+  const provider = state.provider;
+  if (!provider) return null;
+  if (provider === "folder") {
+    const folder = folderHost();
+    return folder && {
+      ...folder,
+      media: (key) => ({
+        read: () => folder.read(key),
+        write: (text, version) => folder.write(text, version, key),
+        remove: () => folder.remove(key),
+      }),
+    };
+  }
   const auth = host();
-  const token = auth && state.provider && (await accessToken(auth, state.provider));
-  return token && state.provider
-    ? backendFor(state.provider, token, { ...(state.repo ? { repo: state.repo } : {}), device: deviceName() })
-    : null;
+  const token = auth && await accessToken(auth, provider);
+  if (!token) return null;
+  const options = { ...(state.repo ? { repo: state.repo } : {}), device: deviceName() };
+  return {
+    ...backendFor(provider, token, options),
+    media: (media) => backendFor(provider, token, { ...options, media }),
+  };
 }
 
 /**
@@ -395,6 +415,7 @@ export async function syncNow(first?: FirstSync): Promise<SyncOutcome> {
       const file = await service.read();
       const parsed = file ? parseFile(file.text) : null;
       if (parsed?.kind === "newer") return fail("newer");
+      if (parsed?.kind === "invalid") return fail("failed");
       const remote = parsed?.kind === "ok" ? parsed.lists : null;
       const local = localLists();
       if (!current.base && remote && !isEmpty(remote) && !isEmpty(local) && !first) {
@@ -425,8 +446,24 @@ export async function syncNow(first?: FirstSync): Promise<SyncOutcome> {
       }
       applyLocal(local, plan.local);
       const changes = listChanges(local, plan.local);
-      const summary = describeChanges(changes);
+      let summary = describeChanges(changes);
       update({ base: plan.remote, lastSyncedAt: Date.now(), lastResult: summary, lastError: "" });
+      // A failed file transfer must not roll back a completed list merge.
+      if (current.mediaFiles) {
+        try {
+          const { failed, total } = await syncCopies(service.media, plan.local.savedMedia, isSaved, async () => {
+            const latest = await service.read();
+            const parsed = latest && parseFile(latest.text);
+            return parsed?.kind === "ok" && same(parsed.lists, plan.remote);
+          });
+          summary += failed
+            ? `. ${plural(failed, "media transfer")} failed. Sync again to retry`
+            : `. ${plural(total, "media file")} synced`;
+        } catch {
+          summary += ". Media sync incomplete. Sync again to retry";
+        }
+        update({ lastResult: summary });
+      }
       return { kind: "done", changes: changeCount(changes), summary };
     }
     return fail("failed");
@@ -458,15 +495,19 @@ function fail(reason: Exclude<SyncOutcome, { kind: "done" | "choose" }>["reason"
 /** Deletes the file from the service, for every device. This device keeps its lists. */
 export async function deleteRemote(): Promise<"ok" | "failed"> {
   const current = syncState();
-  if (!current.provider) return "failed";
+  if (!current.provider || busy) return "failed";
+  setBusy(true);
   try {
     const service = await backend(current);
     if (!service) return "failed";
+    await deleteSyncedCopies(service.media);
     await service.remove();
     update({ base: null, lastSyncedAt: 0, lastResult: "", lastError: "" });
     return "ok";
   } catch {
     return "failed";
+  } finally {
+    setBusy(false);
   }
 }
 

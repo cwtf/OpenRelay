@@ -397,6 +397,37 @@ try {
     await page.evaluate(() => [typeof openRelayReaderHost, typeof openRelayPageHost, typeof openRelayToggle]),
     ["undefined", "undefined", "undefined"],
   );
+  // The synced folder accepts only OpenRelay's list, index and numbered parts.
+  const folder = await mkdtemp(resolve(profile, "sync-"));
+  await electronApp.evaluate(({ dialog }, folder) => {
+    globalThis.originalPicker = dialog.showOpenDialog;
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+  }, folder);
+  try {
+    const result = await app.evaluate(async () => {
+      const sync = openRelayReaderHost.syncFolder;
+      await sync.pick();
+      const part = "a".repeat(64) + "-0";
+      await sync.write("list", null);
+      await sync.write("index", null, "index");
+      await sync.write("part", null, part);
+      const conflict = await sync.write("changed", null, part);
+      const blocked = await sync.read("../bad").then(() => false, () => true);
+      const values = [(await sync.read()).text, (await sync.read("index")).text, (await sync.read(part)).text];
+      await sync.remove(part);
+      await sync.remove("index");
+      await sync.remove();
+      const gone = await sync.read(part);
+      await sync.forget();
+      return { values, conflict, blocked, gone };
+    });
+    assert.deepEqual(result, { values: ["list", "index", "part"], conflict: "conflict", blocked: true, gone: null });
+  } finally {
+    await electronApp.evaluate(({ dialog }) => {
+      dialog.showOpenDialog = globalThis.originalPicker;
+      delete globalThis.originalPicker;
+    });
+  }
   // Exercise the native AI channel without making a provider request.
   await electronApp.evaluate(() => {
     globalThis.savedFetch = globalThis.fetch;

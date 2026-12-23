@@ -13,6 +13,7 @@ import {
   type UpdateCheck,
   type UpdatePlatform,
 } from "../lib/updates";
+import { useCopySummary } from "../lib/savedMediaStore";
 import { readPosts } from "../lib/storage";
 import { site } from "../lib/api";
 import { useMutedCommunities } from "../lib/muted";
@@ -252,6 +253,7 @@ export const SettingsSheet = ({ onClosed }: { onClosed: () => void }) => {
   const { prefs, update } = usePrefs();
   const muted = useMutedCommunities();
   const sync = useCloudSync();
+  const copies = useCopySummary();
   const translation = useTranslationSettings();
   useSyncExternalStore(readPosts.subscribe, readPosts.getVersion);
   const readCount = readPosts.size;
@@ -373,6 +375,22 @@ export const SettingsSheet = ({ onClosed }: { onClosed: () => void }) => {
                   ? `${muted.length} on ${site.name}, left out of feeds other than their own`
                   : `None on ${site.name}. Add some here, or mute one from a post's or community's menu`}
               </span>
+            </span>
+          </button>
+
+          <div className="sheet-section">Saved GIFs and images</div>
+          <Toggle
+            label="Keep local copies"
+            hint="Download new stars up to 10 MB each. Turning this off keeps existing copies."
+            value={prefs.keepSavedCopies}
+            onChange={set("keepSavedCopies")}
+          />
+          <button type="button" className="sheet-item" data-ripple
+            disabled={!copies.missing || !!copies.progress} onClick={copies.download}>
+            <Icon name="download" />
+            <span className="label">
+              {copies.progress || copies.action}
+              <span className="hint">{copies.summary}</span>
             </span>
           </button>
 

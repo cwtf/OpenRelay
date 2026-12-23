@@ -55,9 +55,9 @@ if (location.origin === READER_ORIGIN) {
     // Cloud sync through a folder the viewer's own sync app keeps in sync.
     syncFolder: {
       pick: () => ipcRenderer.invoke("openrelay:folder-pick"),
-      read: () => ipcRenderer.invoke("openrelay:folder-read"),
-      write: (text, ifVersion) => ipcRenderer.invoke("openrelay:folder-write", text, ifVersion),
-      remove: () => ipcRenderer.invoke("openrelay:folder-remove"),
+      read: (media) => ipcRenderer.invoke("openrelay:folder-read", media),
+      write: (text, ifVersion, media) => ipcRenderer.invoke("openrelay:folder-write", text, ifVersion, media),
+      remove: (media) => ipcRenderer.invoke("openrelay:folder-remove", media),
       forget: () => ipcRenderer.invoke("openrelay:folder-forget"),
     },
     // Cloud sync's sign-in: the system browser and a local port (main.js).

@@ -1,6 +1,6 @@
 /**
  * GIFs and images saved from comments and posts, to reuse in replies.
- * Only references are kept (a Giphy ID, or the image's URL), never the files.
+ * The list holds references. Device copies live separately in savedCopies.ts.
  */
 import type { InlineMedia, PostMedia } from "../../shared/api";
 import type { MediaFile } from "../../hosts/types";

@@ -426,12 +426,22 @@ try {
 
   // Reddit unreachable: the reader opened on its own reads the saved copy and
   // never asks Reddit for anything.
+  await app.evaluate(async (url) => chrome.storage.local.set({
+    "openrelay:saved-media": [{ url, width: 1, height: 1, savedAt: 1 }],
+  }), pic.url);
   network = "offline";
   const offline = await context.newPage();
   offline.on("pageerror", (err) => errors.push(err.message));
   await offline.goto(`chrome-extension://${extensionId}/reader.html#offline`);
   await offline.getByText("Saved for offline", { exact: true }).waitFor();
   await offline.getByText("4 posts", { exact: true }).waitFor();
+  // A link-only star can be rescued without reaching the deleted original.
+  const openStars = () => offline.getByRole("button", { name: "Saved GIFs and images" }).click();
+  await openStars();
+  await offline.getByRole("button", { name: "Recover from offline posts" }).click();
+  await offline.locator('.saved-tile img[src^="blob:"]').evaluate((img) => img.decode());
+  await offline.getByRole("button", { name: "Back" }).click();
+  await offline.locator(".saved-grid").waitFor({ state: "detached" });
   // The picture's card and page show its saved image, from this device.
   const loaded = (img) =>
     img.evaluate((el) => el.decode().then(() => [el.src.slice(0, 5), el.naturalWidth]));
@@ -479,6 +489,11 @@ try {
   await offline.getByRole("button", { name: "Remove all offline posts" }).click();
   await offline.getByRole("button", { name: "Remove all", exact: true }).click();
   await offline.getByText("Nothing saved yet", { exact: true }).waitFor();
+  await openStars();
+  await offline.locator('.saved-tile img[src^="blob:"]').evaluate((img) => img.decode());
+  await offline.locator(".saved-tile").click();
+  await offline.getByRole("button", { name: "Remove from saved" }).click();
+  await offline.locator(".saved-grid").waitFor({ state: "detached" });
   assert.deepEqual(
     await offline.evaluate(async () =>
       Object.keys(await chrome.storage.local.get(null)).filter((key) => key.startsWith("openrelay-offline:")),

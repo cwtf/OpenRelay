@@ -88,7 +88,10 @@ export const OfflineScreen = ({ base = false }: { base?: boolean }) => {
           )}
         </div>
       </div>
-      <BottomBar actions={[clear]} />
+      <BottomBar actions={[
+        { icon: "star", label: "Saved media", title: "Saved GIFs and images", onClick: nav.openSavedMedia },
+        clear,
+      ]} />
     </>
   );
 };

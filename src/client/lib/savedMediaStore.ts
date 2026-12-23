@@ -2,9 +2,15 @@
  * The viewer's saved GIFs and images (see `savedMedia.ts`), one list for
  * every site.
  */
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { loadCachedPrefs } from "../app/prefs";
+import { mediaAccess, offlineMode } from "./offline";
+import { offlineStore } from "./offlineStore";
+import { toast } from "./platform";
+import { copyInfo, copyVersion, discardCopies, saveCopies, subscribeCopies, watchCopy } from "./savedCopies";
 import {
   parseSavedMedia,
+  redditHosted,
   savedKey,
   withSaved,
   withoutSaved,
@@ -32,8 +38,11 @@ export const savedMedia = (): SavedMedia[] =>
   (cache ??= parseSavedMedia(readJson<unknown>(KEY, [])));
 
 const store = (list: SavedMedia[]) => {
+  const kept = new Set(list.map(savedKey));
+  const removed = savedMedia().filter((item) => !kept.has(savedKey(item)));
   cache = list;
   writeJson(KEY, list);
+  void discardCopies(removed).catch(() => toast("Couldn't remove some local files"));
   changed();
 };
 
@@ -44,6 +53,7 @@ export const isSaved = (item: SavedMedia): boolean =>
 export const toggleSaved = (item: SavedMedia): boolean => {
   const saved = isSaved(item);
   store(saved ? withoutSaved(savedMedia(), savedKey(item)) : withSaved(savedMedia(), item));
+  if (!saved && loadCachedPrefs().keepSavedCopies) downloadCopies([item], false);
   return !saved;
 };
 
@@ -80,3 +90,52 @@ export const useSavedMedia = (): SavedMedia[] => {
   useSyncExternalStore(subscribe, () => version);
   return savedMedia();
 };
+
+let progress = "";
+const canFetch = (item: SavedMedia) =>
+  offlineMode ? redditHosted(item) : !item.giphy || loadCachedPrefs().giphyGifs;
+
+/** Request Reddit access synchronously while the save/download click is active. */
+export function downloadCopies(items: SavedMedia[], bulk = true) {
+  if (!offlineStore() || (bulk && progress)) return;
+  const missing = items.filter((item) => !copyInfo(item) && canFetch(item));
+  if (!missing.length) return;
+  const access = !offlineMode && missing.some(redditHosted) ? mediaAccess() : Promise.resolve(null);
+  const report = (done: number) => {
+    if (!bulk) return;
+    progress = `Saving ${done} of ${missing.length}…`;
+    changed();
+  };
+  report(0);
+  void saveCopies(missing, access, (item) => isSaved(item) && canFetch(item), bulk || offlineMode, report)
+    .then((failed) => {
+      if (bulk) toast(failed ? `Couldn't save ${failed} locally. Links kept.` : "Local copies saved");
+      else if (failed) toast("Saved the link only. Retry in Saved GIFs & images.");
+    })
+    .finally(() => {
+      if (bulk) {
+        progress = "";
+        changed();
+      }
+    });
+}
+
+export function useCopySummary() {
+  const items = useSavedMedia();
+  useSyncExternalStore(subscribeCopies, copyVersion);
+  useEffect(() => {
+    const stop = items.map(watchCopy);
+    return () => stop.forEach((unsubscribe) => unsubscribe());
+  }, [items]);
+  const copies = items.map(copyInfo);
+  const bytes = copies.reduce((sum, copy) => sum + (copy?.bytes ?? 0), 0);
+  const count = copies.filter(Boolean).length;
+  const size = bytes < 1048576 ? Math.ceil(bytes / 1024) + " KB" : (bytes / 1048576).toFixed(1) + " MB";
+  return {
+    summary: `${count} of ${items.length} on this device · ${size}`,
+    progress,
+    action: offlineMode ? "Recover from offline posts" : "Download missing copies",
+    missing: items.some((item) => !copyInfo(item) && canFetch(item)),
+    download: () => downloadCopies(items),
+  };
+}
