@@ -414,8 +414,8 @@ export const ArchiveSearch = ({
               ? { id: item.post.id }
               : { id: item.comment.id, postId: item.comment.postId },
           ),
-        ).catch(() => [])
-      : [];
+        ).catch(() => null)
+      : null;
     setState((current) => {
       const seen = new Set([...shown, ...current.results.map((result) => itemId(result.item))]);
       const before = { ...current.before };
@@ -448,11 +448,13 @@ export const ArchiveSearch = ({
     <div className="archive-match">
       <span className="archive-tag">
         <Icon name="archive" size={14} />
-        {result.gone
-          ? `From ${ARCHIVE_NAME}: ${site.name} no longer shows this`
-          : result.archived
-            ? `Edited since. ${ARCHIVE_NAME} matched an earlier version:`
-            : `Found by ${ARCHIVE_NAME}`}
+        {result.unverified
+          ? `From ${ARCHIVE_NAME} · Live status unavailable`
+          : result.gone
+            ? `From ${ARCHIVE_NAME}: ${site.name} no longer shows this`
+            : result.archived
+              ? `Edited since. ${ARCHIVE_NAME} matched an earlier version:`
+              : `Found by ${ARCHIVE_NAME}`}
       </span>
       {result.archived && !result.gone ? (
         <div className="archive-earlier">

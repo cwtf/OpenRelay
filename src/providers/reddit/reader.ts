@@ -29,7 +29,7 @@ import type {
 } from "../../shared/api";
 import { ApiFailure, type PostTypes } from "../../shared/api";
 import { bridge, pageUrl } from "../../extension/bridge";
-import type { ReaderProvider } from "../types";
+import type { ReaderProvider, Subscriptions } from "../types";
 import { encodeImage, UPLOAD_TIMEOUT } from "../upload";
 import {
   eachItem,
@@ -81,16 +81,11 @@ const prefix = (sub: string) =>
 const json = (path: string) => bridge<any>("json", path);
 let seededFeed = false;
 let seededSearch = false;
-/** Reddit refuses /search.json to some sessions; its own search page works. */
-let jsonSearchBlocked = false;
-let infoBlocked = false;
-/**
- * Signed out, Reddit refuses every JSON read; new Reddit's HTML still has
- * the posts and comments (`shreddit.ts`). Once it has refused, reads that
- * can go there do, for the rest of the session. Old Reddit has no such HTML.
- */
-let jsonRefused = false;
-const htmlFallback = pageUrl.hostname !== "old.reddit.com";
+/** A refused route needn't mean other reads are blocked. Retry on demand after a minute. */
+const retryAt = new Map<string, number>();
+const paused = (route: string) => (retryAt.get(route) ?? 0) > Date.now();
+const pause = (route: string) => retryAt.set(route, Date.now() + 60_000);
+const oldReddit = pageUrl.hostname === "old.reddit.com";
 const refused = (error: unknown) =>
   error instanceof Error &&
   /blocked this request|sign-in or access page/.test(error.message);
@@ -125,18 +120,18 @@ function remember(page: { posts?: PostSummary[]; more?: MoreComments[] }) {
   for (const post of page.posts ?? []) htmlPosts.set(post.id, post);
   for (const more of page.more ?? []) if (more.parent) moreReplies.set(more.parent, more);
 }
-/** `read` from JSON, or from the HTML once Reddit refuses this session's JSON. */
+/** Only a recognized access refusal switches sources. Leave rate limits and private pages alone. */
 async function orHtml<T>(
+  route: string,
   read: () => Promise<T>,
   fromHtml: () => Promise<T>,
 ): Promise<T> {
-  if (!htmlFallback) return read();
-  if (jsonRefused) return fromHtml();
+  if (paused(route)) return fromHtml();
   try {
     return await read();
   } catch (error) {
     if (!refused(error)) throw error;
-    jsonRefused = true;
+    pause(route);
     return fromHtml();
   }
 }
@@ -185,6 +180,7 @@ async function fetchFeed(
       return { posts: loaded.posts, after: loaded.posts.at(-1)!.id };
   }
   return orHtml(
+    "feed:" + sub.toLowerCase(),
     async () =>
       listing(
         await json(
@@ -200,6 +196,17 @@ async function htmlFeed(
   t: Timeframe,
   after?: string | null,
 ): Promise<FeedResponse> {
+  const ordinaryPage = async (): Promise<FeedResponse> => {
+    const base = sub === "Home" ? "/" : "/r/" + sub + "/";
+    const route = base + (sort === "hot" ? "" : sort + "/");
+    const params = new URLSearchParams();
+    if (sort === "top" || sort === "controversial") params.set("t", t);
+    if (after) params.set("after", after);
+    const page = await bridge<HtmlPage>("listing-page", route + (params.size ? "?" + params : ""));
+    remember(page);
+    return { posts: page.posts, after: page.posts.at(-1)?.id ?? null };
+  };
+  if (oldReddit || sub === "Home" || sub.includes("+")) return ordinaryPage();
   const posts: PostSummary[] = [];
   let cursor = after ?? null;
   // A community's page has about 25 posts; the popular feed's, a few.
@@ -209,9 +216,15 @@ async function htmlFeed(
       throw new ApiFailure(
         "Reddit refused this feed, and has no other page of it. Use Original Reddit to continue.",
       );
-    const loaded = await html(path);
+    let loaded: HtmlPage;
+    try {
+      loaded = await html(path);
+    } catch (error) {
+      if (!refused(error)) throw error;
+      return posts.length ? { posts, after: cursor } : ordinaryPage();
+    }
     remember(loaded);
-    const fresh = loaded.posts.filter((post) => !posts.some((p) => p.id === post.id));
+    const fresh = loaded.posts.filter((post) => post.id !== after && !posts.some((p) => p.id === post.id));
     if (!fresh.length) return { posts, after: null };
     posts.push(...fresh);
     cursor = fresh.at(-1)!.id;
@@ -240,9 +253,8 @@ async function fetchSearch(
   if (after?.startsWith("/")) return searchPage(after);
   const html = () =>
     searchPage(searchPagePath(sub, q, sort, pageUrl.hostname === "old.reddit.com"));
-  if (jsonSearchBlocked) return html();
-  try {
-    return listing(
+  return orHtml("search", async () =>
+    listing(
       await json(
         prefix(sub) +
           "/search.json" +
@@ -254,17 +266,15 @@ async function fetchSearch(
             restrict_sr: sub === "Home" ? 0 : 1,
           }),
       ),
-    );
-  } catch {
-    const page = await html();
-    jsonSearchBlocked = true;
-    return page;
-  }
+    ),
+    html,
+  );
 }
 async function searchPage(path: string): Promise<FeedResponse> {
-  const page = await bridge<SearchPage>("search-page", path);
-  if (!page.ids.length) return { posts: [], after: null };
-  const posts = await postsById(page.ids);
+  const page = await bridge<SearchPage & { rendered?: PostSummary[] }>("search-page", path);
+  if (!page.ids.length) return { posts: page.rendered ?? [], after: null };
+  const posts = await postsById(page.ids, page.rendered);
+  remember({ posts });
   if (!posts.length)
     throw new ApiFailure(
       "Reddit found results but would not load them. Try Original Reddit.",
@@ -278,24 +288,29 @@ async function searchPage(path: string): Promise<FeedResponse> {
   };
 }
 /** Posts by full name: one /api/info call, else each post's own page. */
-async function postsById(ids: string[]): Promise<PostSummary[]> {
-  if (!infoBlocked)
+async function postsById(ids: string[], rendered: PostSummary[] = []): Promise<PostSummary[]> {
+  if (!paused("info"))
     try {
       return listing(await json("/api/info.json" + query({ id: ids.join(",") })))
         .posts;
-    } catch {
-      infoBlocked = true;
+    } catch (error) {
+      if (!refused(error)) throw error;
+      pause("info");
     }
+  const posts = rendered.filter(post => ids.includes(post.id));
+  const missing = ids.filter(id => !posts.some(post => post.id === id));
   // Sessions refused /api/info can still open posts, a few at a time.
-  const posts: PostSummary[] = [];
-  for (let i = 0; i < ids.length; i += 5)
+  for (let i = 0; i < missing.length && !paused("thread"); i += 5)
     for (const post of await Promise.all(
-      ids.slice(i, i + 5).map((id) =>
+      missing.slice(i, i + 5).map((id) =>
         json(
           "/comments/" + id.replace(/^t3_/, "") + ".json" + query({ limit: 1, depth: 1 }),
         )
           .then((data) => listing(data?.[0]).posts[0])
-          .catch(() => undefined),
+          .catch(error => {
+            if (refused(error)) pause("thread");
+            return undefined;
+          }),
       ),
     ))
       if (post) posts.push(post);
@@ -334,23 +349,30 @@ async function htmlPost(
   limit: number,
 ): Promise<PostResponse> {
   const known = htmlPosts.get(id);
-  const [page, early] = await Promise.all([
-    html(postPagePath(id)).catch((error: unknown) => {
-      if (known) return null;
-      throw error;
-    }),
-    known ? htmlComments(id, known.subreddit, sort, limit) : null,
-  ]);
+  const page = await html(postPagePath(id) + (oldReddit ? "?sort=" + sort : "")).catch((error: unknown) => {
+    if (known && !oldReddit && refused(error)) return null;
+    throw error;
+  });
   const post = page?.posts.find((p) => p.id === id) ?? known;
   if (!post) throw new ApiFailure("This post is unavailable.");
   htmlPosts.set(id, post);
   const hide = scoreHideMinutes(post.subreddit);
-  const thread = early ?? (await htmlComments(id, post.subreddit, sort, limit));
+  const embedded = page && page.posts[0]?.id === id ? page : null;
+  let partial = oldReddit;
+  const thread = oldReddit
+    ? { comments: embedded?.comments ?? [], more: false }
+    : await htmlComments(id, post.subreddit, sort, limit).catch((error: unknown) => {
+        if (!embedded?.comments.length || !refused(error)) throw error;
+        partial = true;
+        remember(embedded);
+        return { comments: embedded.comments, more: false };
+      });
   return {
     post,
     comments: hideYoungScores(thread.comments, await hide),
     moreComments: thread.more,
-    ...(page ? {} : { notice: "Reddit refused this post's own page, so its text may be missing." }),
+    ...(partial ? { notice: "Showing only the comments available on Reddit’s page." }
+      : page ? {} : { notice: "Reddit refused this post's own page, so its text may be missing." }),
   };
 }
 /** Top-level comments, a page of about 25 and then pieces of about 10. */
@@ -414,6 +436,7 @@ function redditPost(
   const value = (async () => {
     try {
       return await orHtml(
+        "thread",
         () => jsonPost(id, sort, limit),
         () => htmlPost(id, sort, limit),
       );
@@ -482,7 +505,7 @@ async function fetchReplies(
   sort: CommentSort,
   _op: string,
 ): Promise<RepliesResponse> {
-  return orHtml(() => jsonReplies(post, comment, sort), () => htmlReplies(post, comment, sort));
+  return orHtml("thread", () => jsonReplies(post, comment, sort), () => htmlReplies(post, comment, sort));
 }
 async function jsonReplies(
   post: string,
@@ -517,6 +540,13 @@ async function fetchAbout(sub: string): Promise<AboutResponse> {
         nsfw: false,
       },
     };
+  return orHtml("about:" + sub.toLowerCase(), () => jsonAbout(sub), async () => {
+    const subscribed = await bridge<boolean | null>("membership", sub);
+    if (subscribed === null) throw new ApiFailure("Community information unavailable");
+    return { about: { name: sub, title: sub, nsfw: false, subscribed } };
+  });
+}
+async function jsonAbout(sub: string): Promise<AboutResponse> {
   const result = await json(prefix(sub) + "/about.json?raw_json=1");
   const d = result?.data;
   if (typeof d?.display_name !== "string" || !d.display_name)
@@ -572,8 +602,11 @@ const postTypes = (d: any): { postTypes?: PostTypes } => {
   };
 };
 
-/** Every community the signed-in viewer subscribes to, alphabetically. */
-async function fetchSubscriptions(): Promise<Community[]> {
+/** A rendered sidebar is a partial view, even if all its links were readable. */
+const fetchSubscriptions = () =>
+  orHtml<Subscriptions>("subscriptions", jsonSubscriptions, () => bridge("communities"));
+
+async function jsonSubscriptions(): Promise<Community[]> {
   const found = new Map<string, Community>();
   let after: string | null = null;
   const cursors = new Set<string>();
@@ -617,10 +650,17 @@ async function fetchUserListing(
   t: Timeframe,
   after?: string | null,
 ): Promise<ListingResponse> {
-  const data = await json(
-    user(name) + "/" + section + ".json" + query({ sort, t, after, limit: 25 }),
-  );
-  return { items: normalizeListing(data?.data?.children), after: data?.data?.after ?? null };
+  return orHtml("profile:" + section, async () => {
+    const data = await json(
+      user(name) + "/" + section + ".json" + query({ sort, t, after, limit: 25 }),
+    );
+    return { items: normalizeListing(data?.data?.children), after: data?.data?.after ?? null };
+  }, () => {
+    const params = new URLSearchParams({ sort, t });
+    if (after) params.set("after", after);
+    const path = user(name) + "/" + (section === "overview" ? "" : section + "/");
+    return bridge<ListingResponse>("listing-page", path + "?" + params);
+  });
 }
 /**
  * One user's posts or comments that match a search, limited by `author:`.
@@ -645,15 +685,17 @@ async function searchUser(
     };
   }
   const path = after?.startsWith("/") ? after : commentSearchPath(redditQuery(name, search), sort);
-  const page = await bridge<CommentSearchPage>("search-page", path, { kind: "comments" });
+  const page = await bridge<CommentSearchPage & { rendered?: ListingComment[] }>("search-page", path, { kind: "comments" });
   // A content script from before comment search reads the page for posts.
   if (!Array.isArray(page?.comments))
     throw new ApiFailure(
       "OpenRelay was updated. Reload it in chrome://extensions, then refresh this Reddit tab.",
     );
+  if (!page.comments.length && page.rendered?.length)
+    return { items: page.rendered.map(comment => ({ type: "comment", comment })), after: page.next };
   if (!page.comments.length) return { items: [], after: null };
   const found = new Map(
-    (await commentsById(page.comments.map((result) => result.id), page.comments)).map(
+    (await commentsById(page.comments.map((result) => result.id), page.comments, page.rendered)).map(
       (comment) => [comment.id, comment],
     ),
   );
@@ -684,21 +726,25 @@ async function searchUser(
 async function commentsById(
   ids: string[],
   known: { id: string; postId?: string }[] = [],
+  rendered: ListingComment[] = [],
 ): Promise<ListingComment[]> {
   const comments: ListingComment[] = [];
-  if (!infoBlocked)
+  if (!paused("info"))
     try {
       for (let i = 0; i < ids.length; i += 100) {
         const data = await json("/api/info.json" + query({ id: ids.slice(i, i + 100).join(",") }));
         for (const item of normalizeListing(data?.data?.children))
           if (item.type === "comment") comments.push(item.comment);
       }
-    } catch {
-      infoBlocked = true;
+    } catch (error) {
+      if (!refused(error)) throw error;
+      pause("info");
     }
+  for (const item of rendered)
+    if (ids.includes(item.id) && !comments.some(c => c.id === item.id)) comments.push(item);
   const missing = ids.filter((id) => !comments.some((comment) => comment.id === id));
   const posts = new Map(known.map((ref) => [ref.id, ref.postId]));
-  for (let i = 0; i < missing.length; i += 5)
+  for (let i = 0; i < missing.length && !paused("thread"); i += 5)
     for (const comment of await Promise.all(
       missing.slice(i, i + 5).map(async (id) => {
         const post = posts.get(id);
@@ -719,7 +765,8 @@ async function commentsById(
             ...normalizeListingComment(raw),
             postTitle: String(data?.[0]?.data?.children?.[0]?.data?.title ?? ""),
           };
-        } catch {
+        } catch (error) {
+          if (refused(error)) pause("thread");
           return undefined;
         }
       }),
@@ -897,6 +944,8 @@ export const redditReader: ReaderProvider = {
       posts.length ? postsById(posts) : [],
       comments.length ? commentsById(comments.map((ref) => ref.id), comments) : [],
     ]);
+    if (paused("thread") && foundPosts.length + foundComments.length < refs.length)
+      throw new ApiFailure("Reddit couldn't verify the archived results.");
     return [
       ...foundPosts.map((post) => ({ type: "post" as const, post })),
       ...foundComments.map((comment) => ({ type: "comment" as const, comment })),

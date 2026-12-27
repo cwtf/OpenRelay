@@ -31,7 +31,7 @@ export const ensureAccount = (maxAge = MAX_AGE): void => {
   loading = true;
   fetchAccount()
     .then((next) => {
-      writeJson(KEY, { at: Date.now(), account: next } satisfies Saved);
+      if (!next?.fromPage) writeJson(KEY, { at: Date.now(), account: next } satisfies Saved);
       account = next;
       for (const listener of listeners) listener();
       followSignedIn(next);

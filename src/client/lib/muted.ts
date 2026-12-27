@@ -146,7 +146,8 @@ const writeSynced = (account: string, next: Synced) => {
 };
 
 /** Whether this list is kept in step with the site's own: signed in, on a site that has one. */
-export const syncsWithSite = (): boolean => Boolean(site.siteMutes) && Boolean(owner());
+export const syncsWithSite = (): boolean =>
+  Boolean(site.siteMutes) && Boolean(owner()) && !currentAccount()?.fromPage;
 
 /** The Mute menu item's hint. */
 export const muteHint = (name: string): string =>

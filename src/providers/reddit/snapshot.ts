@@ -1,6 +1,6 @@
-import { normalizePost, normalizeComments, safeUrl } from "./reddit";
+import { normalizePost, normalizeComments, normalizeListingComment, safeUrl } from "./reddit";
 import { allowedHtmlPath, htmlToMarkdown, type MoreComments } from "./shreddit";
-import type { PostDetail, CommentNode } from "../../shared/api";
+import type { PostDetail, CommentNode, ListingItem, ListingResponse, PostSummary } from "../../shared/api";
 
 export type Snapshot = { posts: PostDetail[]; comments: CommentNode[] };
 /** A page of new Reddit's HTML, and where to load the comments it left out. */
@@ -66,6 +66,7 @@ function shredditPost(el: Element): Raw | null {
     selftext: bodyOf(textBody(el, permalink), id),
     over_18: el.hasAttribute("nsfw"),
     spoiler: el.hasAttribute("spoiler"),
+    saved: el.hasAttribute("saved") ? attr("saved") !== "false" : undefined,
     post_hint: type === "image" ? "image" : undefined,
   };
   const flair = own(el, "shreddit-post-flair")[0]?.textContent?.replace(/\s+/g, " ").trim();
@@ -133,6 +134,7 @@ function oldRedditPost(el: Element): Raw | null {
     selftext: el.querySelector(".usertext-body .md")?.textContent?.trim(),
     over_18: el.classList.contains("over18"),
     spoiler: el.classList.contains("spoiler"),
+    saved: el.classList.contains("saved"),
     thumbnail: img?.src,
     preview: img
       ? {
@@ -202,7 +204,7 @@ function moreComments(doc: Document): MoreComments[] {
  * A page or piece Reddit sent, read away from the page: Reddit's own script
  * would first unpack the posts and comments it defers into `<template>`s.
  */
-export function readHtmlPage(doc: Document): HtmlPage {
+function unpack(doc: Document) {
   for (let round = 0; round < 5; round++) {
     const deferred = Array.from(doc.querySelectorAll("template")).filter((t) =>
       t.content.querySelector(
@@ -212,7 +214,65 @@ export function readHtmlPage(doc: Document): HtmlPage {
     if (!deferred.length) break;
     for (const t of deferred) t.replaceWith(t.content);
   }
+}
+export function readHtmlPage(doc: Document): HtmlPage {
+  unpack(doc);
   return readSnapshot(doc);
+}
+
+/** Compact search cards have permalinks and titles even without a full post element. */
+export function searchCards(doc: Document): PostSummary[] {
+  const posts = readHtmlPage(doc).posts;
+  for (const card of doc.querySelectorAll('search-telemetry-tracker[data-thingid^="t3_"], .search-result-link, [data-testid="search-sdui-post"]')) {
+    const link = card.querySelector('a[data-testid="post-title"], a.search-title, a[href*="/comments/"]');
+    const title = link?.textContent?.trim();
+    const permalink = safeUrl(link?.getAttribute("href"));
+    if (!title || !permalink) continue;
+    const url = new URL(permalink);
+    const match = /^\/r\/(\w+)\/comments\/([a-z0-9]+)\//i.exec(url.pathname);
+    if (!match || !/^(?:www\.|old\.)?reddit\.com$/.test(url.hostname)) continue;
+    const id = "t3_" + match[2];
+    const claimed = card.getAttribute("data-thingid") || card.getAttribute("data-fullname");
+    if ((claimed && claimed !== id) || posts.some(p => p.id === id)) continue;
+    posts.push(normalizePost({
+      name: id, id: match[2], title, permalink, url: permalink, subreddit: match[1],
+      author: card.querySelector('a[href*="/user/"]')?.textContent?.trim().replace(/^u\//, ""),
+      created_utc: time(card.querySelector("time")?.getAttribute("datetime")),
+      over_18: card.hasAttribute("nsfw") || !!card.querySelector(".nsfw-stamp"),
+      hide_score: true,
+    }));
+  }
+  return posts;
+}
+
+/** Preserve native profile order. Never attach a comment to a guessed post. */
+export function profileListing(doc: Document): ListingResponse {
+  unpack(doc);
+  const items: ListingItem[] = [];
+  const seen = new Set<string>();
+  for (const el of doc.querySelectorAll("shreddit-post, .thing.link, shreddit-comment, .thing.comment")) {
+    if (el.matches("shreddit-post, .thing.link")) {
+      const raw = el.localName === "shreddit-post" ? shredditPost(el) : oldRedditPost(el);
+      if (raw && !seen.has(String(raw.name))) {
+        items.push({ type: "post", post: normalizePost(raw) });
+        seen.add(String(raw.name));
+      }
+      continue;
+    }
+    const raw = comment(el, "");
+    if (!raw || seen.has(String(raw.name))) continue;
+    const link = safeUrl(raw.permalink);
+    const match = link && /^\/r\/(\w+)\/comments\/([a-z0-9]+)\//i.exec(new URL(link).pathname);
+    if (!match) continue;
+    seen.add(String(raw.name));
+    items.push({ type: "comment", comment: normalizeListingComment({
+      ...raw, link_id: "t3_" + match[2], subreddit: match[1],
+      link_title: el.getAttribute("post-title") || el.querySelector(".title")?.textContent,
+    }) });
+  }
+  const next = safeUrl(doc.querySelector('a[rel~="next"], .next-button a')?.getAttribute("href"));
+  const after = next && new URL(next).searchParams.get("after");
+  return { items, after: after && /^t[13]_[a-z0-9]+$/i.test(after) ? after : null };
 }
 
 /** The posts and comment tree on a page. */

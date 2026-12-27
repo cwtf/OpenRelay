@@ -307,6 +307,7 @@ test("shows the archive's finds as Reddit has them now", () => {
     listing("t1_deleted", "[deleted]"),
   ].map(asItem);
   const results = withLive(archived, live, new Set(["t1_shown"]));
+  assert.deepEqual(withLive(archived.slice(0, 1), null, new Set()), [{ item: archived[0], unverified: true }]);
   const comments = results.map((r) => (r.item.type === "comment" ? r.item.comment : null)!);
   assert.deepEqual(
     results.map((r, i) => [comments[i]!.id, comments[i]!.body, r.archived ?? null, r.gone ?? false]),

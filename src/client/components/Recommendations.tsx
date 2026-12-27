@@ -100,7 +100,8 @@ export function Recommendations({ kind, config, back, minimize }: {
       const host = readerHost();
       const saved = savedConfig(await host.cloud!.secrets!.get("ai"));
       if (JSON.stringify(saved) !== JSON.stringify(config)) throw new Error("AI settings changed. Reopen chat.");
-      if ((await fetchAccount())?.name !== account || currentAccount()?.name !== account)
+      const viewer = await fetchAccount();
+      if (viewer?.fromPage || viewer?.name !== account || currentAccount()?.name !== account)
         throw new Error("Reddit account changed. Reload before sharing subscriptions.");
       const plan = await recommend(names, question.trim(), style, personal ? prefs : undefined,
         new Set([...muted, ...prefs.dismissed]), completion(host, config, signal),

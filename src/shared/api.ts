@@ -301,6 +301,8 @@ export type Community = {
 /** The signed-in Reddit account, as far as the reader needs it. */
 export type Account = {
   name: string;
+  /** Displayed by the current page, insufficient for managing saved sign-ins. */
+  fromPage?: true;
   icon?: string;
   /** Moderates at least one community. */
   isMod?: boolean;

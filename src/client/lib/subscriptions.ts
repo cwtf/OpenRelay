@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Community } from "../../shared/api";
-import { fetchSubscriptions } from "./api";
+import { fetchSubscriptions, site } from "./api";
 import { readJson, writeJson } from "./storage";
 import { siteKey } from "./site";
 
@@ -51,13 +51,26 @@ export const refreshSubscriptions = (): Promise<void> =>
     emit({ ...current(), status: "loading" });
     try {
       const items = await fetchSubscriptions();
+      if (!Array.isArray(items)) {
+        if (items.visible === null) {
+          emit({ at: Date.now(), items: [], status: "signed-out" });
+          return;
+        }
+        emit({
+          at: Date.now(), items: items.visible, status: items.visible.length ? "ready" : "error",
+          error: items.visible.length
+            ? "Showing communities visible on Reddit. The full list is unavailable."
+            : "Reddit didn't show your subscriptions. Try Original Reddit.",
+        });
+        return;
+      }
       const at = Date.now();
       writeJson(KEY, { at, items } satisfies Saved);
       emit({ items, status: "ready", at });
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Could not load subscriptions";
-      if (signedOut(message)) {
+      if (site.name !== "Reddit" && signedOut(message)) {
         const at = Date.now();
         writeJson(KEY, { at, items: [], signedOut: true } satisfies Saved);
         emit({ items: [], status: "signed-out", at });
@@ -92,7 +105,7 @@ export const useSubscriptions = (): SubscriptionState =>
 export async function confirmedSubscriptions() {
   await refreshSubscriptions();
   const result = current();
-  if (result.status !== "ready") throw new Error(result.error || "Sign in to Reddit and try again.");
+  if (result.status !== "ready" || result.error) throw new Error(result.error || "Sign in to Reddit and try again.");
   return result.items.map(item => item.name);
 }
 

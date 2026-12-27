@@ -13,9 +13,9 @@ export type VoteResult = NativeVote & {
 export const isThingId = (value: unknown): value is string =>
   typeof value === "string" && /^t[13]_[a-z0-9]+$/i.test(value);
 
-const ownerSelector =
+export const ownerSelector =
   "shreddit-post, shreddit-comment, shreddit-comment-action-row, .thing.link, .thing.comment";
-const identity = (el: Element) => {
+export const identity = (el: Element) => {
   for (const name of ["thingid", "data-fullname", "id"]) {
     const value = el.getAttribute(name);
     if (isThingId(value)) return value;
@@ -31,7 +31,7 @@ function parent(el: Element): Element | null {
   );
 }
 /** Stay within the exact post/comment, including across open shadow boundaries. */
-function belongsTo(el: Element, id: string): boolean {
+export function belongsTo(el: Element, id: string): boolean {
   for (let current: Element | null = el; current; current = parent(current)) {
     if (current.matches(ownerSelector)) {
       const found = identity(current);
@@ -40,7 +40,7 @@ function belongsTo(el: Element, id: string): boolean {
   }
   return false;
 }
-function deepQuery(root: ParentNode, selector: string): Element[] {
+export function deepQuery(root: ParentNode, selector: string): Element[] {
   const result = [...root.querySelectorAll(selector)];
   for (const el of root.querySelectorAll("*")) {
     if (el.shadowRoot) result.push(...deepQuery(el.shadowRoot, selector));

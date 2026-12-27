@@ -56,6 +56,9 @@ export const exitToSite = (): void => toPage({ type: "openrelay:exit" });
 export function bridge<T>(
   action:
     | "snapshot"
+    | "communities"
+    | "membership"
+    | "listing-page"
     | "json"
     | "search-page"
     | "html"

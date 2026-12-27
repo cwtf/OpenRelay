@@ -61,12 +61,16 @@ export const useAccounts = (): AccountState =>
     };
   }, current);
 
+let pageIdentityOnly = false;
+
 /**
  * Follows the account the site says is signed in (from `ensureAccount`):
  * finishing an add, or a sign-in made on the site itself. Each account's
  * sign-in is saved again while it's in use, so the copy stays fresh.
  */
 export function followSignedIn(account: Account | null): void {
+  pageIdentityOnly = Boolean(account?.fromPage);
+  if (pageIdentityOnly) return;
   const sessions = readerHost().accounts;
   if (!sessions || offlineMode) return;
   const before = current();
@@ -99,6 +103,7 @@ function forgetAccountData(host: string, next: { name: string; icon?: string } |
  * asks for cookie access first.
  */
 export async function addAccount(host: string, signedIn: Account | null): Promise<"declined" | void> {
+  if (signedIn?.fromPage) throw new Error("Reddit must verify the current account before you add another.");
   const sessions = readerHost().accounts;
   if (!sessions) return;
   if ((await sessions.allow(host)) === "declined") return "declined";
@@ -119,7 +124,7 @@ export async function switchAccount(host: string, name: string): Promise<boolean
   const state = accountsFor(host);
   const entry = state.list.find((item) => item.name === name);
   if (!entry) return false;
-  if (state.active) await sessions.save(host, state.active).catch(() => undefined);
+  if (state.active && !pageIdentityOnly) await sessions.save(host, state.active).catch(() => undefined);
   if (!(await sessions.restore(host, name))) {
     write(host, markExpired(state, name));
     return false;
@@ -135,7 +140,7 @@ export async function browseSignedOut(host: string): Promise<void> {
   const sessions = readerHost().accounts;
   if (!sessions) return;
   const state = accountsFor(host);
-  if (state.active) await sessions.save(host, state.active).catch(() => undefined);
+  if (state.active && !pageIdentityOnly) await sessions.save(host, state.active).catch(() => undefined);
   await sessions.clear(host);
   write(host, signedOut(state));
   forgetAccountData(host, null);

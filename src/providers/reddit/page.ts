@@ -1,11 +1,12 @@
 import type { PageProvider, PageRequest } from "../types";
-import { apiAction, apiUpload, apiVote, csrfToken } from "./writes";
+import { apiAction, apiUpload, apiVote, csrfToken, SessionUnavailable } from "./writes";
+import { nativeToggle, pageAccount, pageCommunities, pageMembership } from "./dom";
 import { decodeImage } from "../upload";
 import { forwardVote, readNativeVote, isThingId } from "./votes";
 import { allowedJsonPath, CHAT_BADGE, normalizeAccount, parseRoute } from "./reddit";
 import { allowedSearchPagePath, parseCommentSearchPage, parseSearchPage } from "./search";
-import { readHtmlPage, readSnapshot } from "./snapshot";
-import { allowedHtmlPath } from "./shreddit";
+import { profileListing, readHtmlPage, readSnapshot, searchCards } from "./snapshot";
+import { allowedHtmlPath, allowedListingPath } from "./shreddit";
 import { apiMute, parseMutedState } from "./mutes";
 
 /**
@@ -16,16 +17,17 @@ import { apiMute, parseMutedState } from "./mutes";
 async function read(path: string, accept: string, form?: URLSearchParams) {
   const response = await fetch(new URL(path, location.origin), {
     credentials: "same-origin",
+    mode: "same-origin",
     signal: AbortSignal.timeout(18000),
     headers: { Accept: accept },
     ...(form ? { method: "POST", body: form } : {}),
   });
-  if (response.status === 403) {
+  if (response.status === 403 || response.status === 401) {
     // A community that is private or quarantined says why; a session Reddit
     // won't serve at all (signed out, it refuses all JSON) gets a block page.
     const reason = await response.json().then((body) => body?.reason, () => undefined);
     if (typeof reason !== "string")
-      throw new Error("Reddit blocked this request (403). Try Original Reddit.");
+      throw new Error("Reddit blocked this request (" + response.status + "). Try Original Reddit.");
   }
   if (!response.ok)
     throw new Error(
@@ -37,6 +39,52 @@ async function read(path: string, accept: string, form?: URLSearchParams) {
     );
   return response;
 }
+
+/** Use the live feed when Reddit has appended another batch. For other routes
+ * parse the requested page without navigating away from the reader's stack. */
+async function listingPage(path: string) {
+  const url = new URL(path, location.origin);
+  const after = url.searchParams.get("after");
+  const here = parseRoute(location.href);
+  const target = parseRoute(url.href);
+  if (after && target && here && !here.postId && here.query === undefined &&
+      target.sub === here.sub && target.sort === here.sort && target.timeframe === here.timeframe) {
+    const page = readSnapshot(document);
+    const last = page.posts.findIndex(post => post.id === after);
+    if (last >= 0 && last + 1 < page.posts.length)
+      return { ...page, posts: page.posts.slice(last + 1) };
+  }
+  const response = await read(path, "text/html");
+  const arrived = new URL(response.url);
+  if (!response.headers.get("content-type")?.includes("html") ||
+      arrived.origin !== url.origin ||
+      arrived.pathname.replace(/\/$/, "") !== url.pathname.replace(/\/$/, ""))
+    throw new Error("Reddit returned a different page. Try Original Reddit.");
+  const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+  if (isGatePage(doc)) throw new Error("Open Original Reddit to continue.");
+  if (path.startsWith("/user/")) {
+    const listing = profileListing(doc);
+    if (listing.after === after) listing.after = null;
+    if (!listing.items.length && !doc.querySelector(".noresults, shreddit-empty-state"))
+      throw new Error("Reddit didn't show this profile section. Try Original Reddit.");
+    return listing;
+  }
+  const page = readHtmlPage(doc);
+  const last = page.posts.findIndex(post => post.id === after);
+  if (last >= 0) page.posts = page.posts.slice(last + 1);
+  if (!after && !page.posts.length) throw new Error("Reddit didn't show this feed. Try Original Reddit.");
+  return page;
+}
+/** The native header and sidebar can hydrate after the initial listing. */
+async function whenRendered<T>(sample: () => T | undefined): Promise<T | undefined> {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const value = sample();
+    if (value !== undefined) return value;
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+  return sample();
+}
+
 /** The form new Reddit posts for more comments, with its CSRF cookie if set. */
 function moreCommentsForm(cursor: string) {
   const form = new URLSearchParams({ cursor });
@@ -85,7 +133,16 @@ async function handle(
   }
   if (action === "action") {
     if (!active) throw new Error("OpenRelay is not active");
-    return apiAction(fetch, location.origin, payload?.op, payload?.args);
+    const startedOn = location.href;
+    try {
+      return await apiAction(fetch, location.origin, payload?.op, payload?.args);
+    } catch (error) {
+      // The user may have left the reader while the session check was pending.
+      if (error instanceof SessionUnavailable && document.body.inert && location.href === startedOn &&
+          await nativeToggle(document, payload.op, payload.args))
+        return {};
+      throw error;
+    }
   }
   if (action === "upload") {
     if (!active) throw new Error("OpenRelay is not active");
@@ -119,13 +176,29 @@ async function handle(
       signal: AbortSignal.timeout(15000),
       headers: { Accept: "application/json" },
     });
-    return response.ok
-      ? normalizeAccount(
-          await response.json().catch(() => null),
-          document.querySelector(CHAT_BADGE)?.getAttribute("initial-count"),
-        )
-      : null;
+    if (response.ok && response.headers.get("content-type")?.includes("json")) {
+      const data = await response.json();
+      return normalizeAccount(data, document.querySelector(CHAT_BADGE)?.getAttribute("initial-count"));
+    }
+    if (response.status === 403 || response.status === 401 || response.ok) {
+      const viewer = await whenRendered(() => pageAccount(document));
+      if (viewer !== undefined) return viewer;
+    }
+    throw new Error("Could not verify your Reddit account. Try Original Reddit.");
   }
+  if (action === "communities") {
+    const communities = await whenRendered(() => {
+      const viewer = pageAccount(document);
+      if (viewer === null) return null;
+      const visible = viewer ? pageCommunities(document) : [];
+      return visible.length ? visible : undefined;
+    });
+    return { visible: communities === undefined ? [] : communities };
+  }
+  if (action === "membership" && typeof path === "string" && /^\w{2,21}$/.test(path)) {
+    return (await whenRendered(() => pageMembership(document, path))) ?? null;
+  }
+  if (action === "listing-page" && allowedListingPath(path)) return listingPage(path);
   if (action === "snapshot") {
     let loaded = readSnapshot(document);
     for (let i = 0; !loaded.posts.length && i < 10; i++) {
@@ -143,13 +216,18 @@ async function handle(
     return response.json();
   }
   if (action === "search-page" && allowedSearchPagePath(path)) {
-    // Only the post or comment IDs (with their posts' titles) and the next
-    // page reach the reader, never the page.
+    // Only normalized results reach the reader, never arbitrary markup.
     const response = await read(path, "text/html");
     if (!response.headers.get("content-type")?.includes("html"))
       throw new Error("Reddit did not return a search page.");
     const text = await response.text();
-    return payload?.kind === "comments" ? parseCommentSearchPage(text) : parseSearchPage(text);
+    const doc = new DOMParser().parseFromString(text, "text/html");
+    if (isGatePage(doc)) throw new Error("Open Original Reddit to continue.");
+    if (payload?.kind === "comments") {
+      const items = profileListing(doc).items;
+      return { ...parseCommentSearchPage(text), rendered: items.flatMap(item => item.type === "comment" ? [item.comment] : []) };
+    }
+    return { ...parseSearchPage(text), rendered: searchCards(doc) };
   }
   if (action === "html" && allowedHtmlPath(path, payload?.cursor)) {
     // Only the posts and comments reach the reader, never the page.

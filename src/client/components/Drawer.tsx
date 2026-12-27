@@ -185,7 +185,7 @@ const AccountSwitcher = ({ onDone }: { onDone: () => void }) => {
     : account
       ? [{ name: account.name, ...(account.icon ? { icon: account.icon } : {}) }]
       : [];
-  const active = accounts.list.length ? accounts.active : (account?.name ?? null);
+  const active = accounts.list.length && !account?.fromPage ? accounts.active : (account?.name ?? null);
   return (
     <div id="drawer-accounts" role="group" aria-label="Switch account">
       <div className="drawer-label">{current?.label ?? "Saved for offline"}</div>
@@ -228,7 +228,7 @@ const AccountSwitcher = ({ onDone }: { onDone: () => void }) => {
           <span className="label">Browse signed out</span>
         </button>
       ) : null}
-      {canSwitch && current ? (
+      {canSwitch && current && !account?.fromPage ? (
         <button
           type="button"
           className="drawer-item"
@@ -389,6 +389,7 @@ const AccountHeader = ({
           </span>
           <span className="subtitle">
             {current?.label ?? "Saved for offline"}
+            {account?.fromPage ? " · Using Reddit page" : ""}
             {!account && accounts.list.length ? " · signed out" : ""}
           </span>
         </span>
@@ -946,6 +947,9 @@ export const CommunityList = ({
                 ) : null
               }
             />
+            {subsOpen && subscriptions.items.length > 0 && subscriptions.error ? (
+              <p className="sub-hint">{subscriptions.error}</p>
+            ) : null}
             {subsOpen ? (
               subscriptions.items.length ? (
                 subscriptions.items.map((item) => row(item.name))

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { apiAction, apiUpload, apiVote, csrfToken, resetWrites } from "./writes.ts";
+import { apiAction, apiUpload, apiVote, csrfToken, resetWrites, SessionUnavailable } from "./writes.ts";
 
 type Call = { url: string; init: RequestInit | undefined };
 const json = (body: unknown, status = 200) =>
@@ -21,6 +21,26 @@ const fakeReddit = (
 };
 
 const origin = "https://www.reddit.com";
+
+test("only a refused preflight can hand a save to a native control", async () => {
+  const save = (fn: typeof fetch) => apiAction(fn, origin, "save", { id: "t3_abc" });
+  resetWrites();
+  const denied = fakeReddit(() => json({}, 403));
+  await assert.rejects(save(denied.fetchFn), SessionUnavailable);
+  assert.equal(denied.calls.length, 1);
+
+  for (const status of [403, 429, 500, 200]) {
+    resetWrites();
+    let reads = 0;
+    const { fetchFn, calls } = fakeReddit(url => {
+      if (url.pathname === "/api/me.json")
+        return ++reads === 1 ? json({ data: { modhash: "validmodhash" } }) : json({}, 403);
+      return new Response("<p>Blocked</p>", { status, headers: { "Content-Type": "text/html" } });
+    });
+    await assert.rejects(save(fetchFn), error => error instanceof Error && !(error instanceof SessionUnavailable));
+    assert.equal(calls.filter(call => call.init?.method === "POST").length, 1);
+  }
+});
 
 test("casts a same-origin vote with the session modhash", async () => {
   resetWrites();

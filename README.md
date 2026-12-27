@@ -250,7 +250,9 @@ The reader is served from the app's own `https://appassets.androidplatform.net` 
 
 ## Limits
 
-Reddit can block or rate-limit its JSON endpoints. Signed out, it refuses all of them, so the reader then reads new Reddit's own HTML instead: the pages of posts and comments that www.reddit.com loads while you scroll. Community feeds, Home and Popular (Reddit's signed-out front page, which it picks by your country), posts with their text and media, comments and their replies all work that way. Search, profiles, community details (icon, banner, sidebar) and multireddits still need Reddit's JSON, as do votes, saves and replies, which need an account anyway. Old Reddit sends signed-out visitors to its login page. If the HTML is refused too, direct post pages fall back to the text and comments already loaded on the page, with a notice; that fallback may lose Markdown formatting or media details.
+If Reddit blocks a JSON read, OpenRelay automatically tries the matching Reddit page where supported. This can keep Home, community and combined feeds, posts, comments, search results and profile listings available. The reader retries JSON on a later request after a minute. Private communities and rate limits still apply. Pages may contain fewer results, details or replies. Home stops when Reddit stops supplying posts.
+
+If Reddit's account endpoint is blocked, the drawer can show the account in the page header and the communities visible in the sidebar. These are temporary and never replace a saved sign-in or a complete subscription list. Voting uses native controls when available. Save, Unsave, Join and Leave can use a matching control on the underlying page if the API can't start the write. This won't work for items that are only in the reader or controls hidden inside a menu. For posting, messaging, moderation and other unavailable actions, use **Original**. No setting is required.
 
 Reddit-hosted videos use HLS streaming to play their separate audio and video tracks together. If streaming fails, the viewer falls back to the MP4 and shows **Audio unavailable**; that fallback may have no sound. Videos without a playlist use their MP4 directly. The reader opens on feed, post and search pages. It has its own profile, inbox, moderator and friends screens, but Reddit's own pages for those, and settings, stay native when you open them directly. The address bar keeps the original Reddit URL while navigating inside the reader; use Share/Copy link for the selected post. **Original** returns to the original page.
 
@@ -265,7 +267,7 @@ npm ci
 npm run check
 ```
 
-This runs TypeScript, 321 unit tests, and the production build (**dist/** for Chrome, **dist-firefox/** for Firefox). Reload the extension in Chrome after rebuilding.
+This runs TypeScript, 323 unit tests, and the production build (**dist/** for Chrome, **dist-firefox/** for Firefox). Reload the extension in Chrome after rebuilding.
 
 An additional Chromium test loads the **real built extension** into an isolated browser profile and uses deterministic Reddit HTML/JSON fixtures. With Playwright and its Chromium installed:
 
@@ -274,6 +276,8 @@ npm run test:browser
 ```
 
 Set `PLAYWRIGHT_MODULE` to a Playwright module URL or `CHROMIUM_PATH` to an installed Chromium executable when using shared tooling. Test profiles/screenshots are written under ignored `test-results/`.
+
+The DOM fallback test (`tools/dom-smoke.mjs`) keeps the fixture page signed in while refusing every Reddit `.json` request. It checks native Save and Join clicks, Home, profiles, search, partial sidebar data, preservation of saved account and subscription data, and recovery in the same tab.
 
 The AI test (`tools/ai-smoke.mjs`) uses a fixture provider and Reddit data to check setup, dragging, both window sizes, thread context, research, source navigation and disconnect. It needs no API key.
 

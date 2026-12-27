@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   allowedHtmlPath,
+  allowedListingPath,
   commentsPath,
   feedPagePath,
   htmlToMarkdown,
@@ -37,7 +38,7 @@ test("builds the feed pages new Reddit loads while scrolling", () => {
     "/svc/shreddit/community-more-posts/top/?name=pics&t=WEEK&after=dDNfMXhseGJzZw%3D%3D",
   );
   assert.equal(
-    feedPagePath("Home", "new", "day", "t3_abc"),
+    feedPagePath("popular", "new", "day", "t3_abc"),
     "/svc/shreddit/feeds/popular-feed?sort=NEW&after=dDNfYWJj&cursor=dDNfYWJj",
   );
   assert.equal(feedPagePath("popular", "hot", "day"), "/svc/shreddit/feeds/popular-feed?sort=HOT");
@@ -49,7 +50,14 @@ test("builds the feed pages new Reddit loads while scrolling", () => {
   );
   for (const sort of ["hot", "new", "top", "rising", "controversial"] as const)
     assert.ok(allowedHtmlPath(feedPagePath("pics", sort, "all")));
-  assert.ok(allowedHtmlPath(feedPagePath("Home", "top", "all", "t3_abc")));
+  assert.equal(feedPagePath("Home", "top", "all", "t3_abc"), null);
+});
+
+test("ordinary fallback pages are limited to feeds and profiles", () => {
+  for (const path of ["/", "/new/?after=t3_abc", "/r/test+pics/top/?t=year", "/user/abc/comments/?sort=new"])
+    assert.ok(allowedListingPath(path), path);
+  for (const path of ["//evil.com/", "/r/a/../../", "/r/a/?url=bad", "/api/me/", "/user/a/settings/", "/?after=foo", "/?after=t3_x?x", "/login/"])
+    assert.equal(allowedListingPath(path), false, path);
 });
 
 test("builds a post's page and its comments", () => {

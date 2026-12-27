@@ -88,6 +88,9 @@ export type ReaderFeatures = {
   galleries: boolean;
 };
 
+/** A sidebar is partial. A null list indicates the page explicitly shows a signed-out viewer. */
+export type Subscriptions = Community[] | { visible: Community[] | null };
+
 export type ReaderProvider = {
   /** The site's name, as in "Sign in to Reddit". */
   name: string;
@@ -147,7 +150,7 @@ export type ReaderProvider = {
     op: string,
   ): Promise<RepliesResponse>;
   fetchAbout(sub: string): Promise<AboutResponse>;
-  fetchSubscriptions(): Promise<Community[]>;
+  fetchSubscriptions(): Promise<Subscriptions>;
   fetchAccount(): Promise<Account | null>;
   fetchUserAbout(name: string): Promise<UserAbout>;
   fetchUserListing(

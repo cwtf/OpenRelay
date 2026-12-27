@@ -20,12 +20,17 @@ type Body = Record<string, unknown>;
 let session: Promise<Session> | null = null;
 const pending = new Set<string>();
 
+/** Only a refused session lookup *before* a write may fall back to a page control. */
+export class SessionUnavailable extends Error {}
+
 const readSession = async (fetchFn: Fetch, origin: string): Promise<Session> => {
   const response = await fetchFn(new URL("/api/me.json", origin), {
     credentials: "same-origin",
     headers: { Accept: "application/json" },
     signal: AbortSignal.timeout(15000),
   });
+  if (response.status === 403 || (response.ok && response.headers.get("content-type")?.includes("html")))
+    throw new SessionUnavailable("Reddit couldn't verify this action. Try Original Reddit.");
   const data = response.ok ? await response.json().catch(() => null) : null;
   const uh = data?.data?.modhash;
   if (typeof uh !== "string" || !/^[\w-]{8,}$/.test(uh))
@@ -84,6 +89,7 @@ async function post(
       me = await session;
     } catch (error) {
       session = null;
+      if (attempt && error instanceof SessionUnavailable) throw new Error(refused);
       throw error;
     }
     const response = await fetchFn(new URL(path, origin), {
@@ -112,6 +118,8 @@ async function post(
       throw new (response.status === 400 ? Refused : Error)(
         `Reddit could not complete the request (${response.status}).`,
       );
+    if (response.headers.get("content-type")?.includes("html"))
+      throw new Error("Check Original Reddit before trying again. The action wasn't confirmed.");
     const body = await response.json().catch(() => ({}));
     // Form posts list errors as `[code, message, field]`; JSON ones as objects.
     const errors = body?.json?.errors;

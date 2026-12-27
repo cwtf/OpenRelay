@@ -289,7 +289,9 @@ export const FeedScreen = ({
             ...base,
             ...page.posts.filter((post) => !seen.has(post.id)),
           ];
-          return { posts, after: page.after, status: "idle" };
+          // A Reddit page may ignore the requested cursor and repeat an earlier batch.
+          const repeated = page.after?.startsWith("t3_") && seen.has(page.after) && posts.length === base.length;
+          return { posts, after: repeated ? null : page.after, status: "idle" };
         });
         if (mode === "refresh") scrollerRef.current?.scrollTo({ top: 0 });
       } catch (error) {

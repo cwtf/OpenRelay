@@ -28,7 +28,8 @@ export function feedPagePath(
   t: Timeframe,
   after?: string | null,
 ): string | null {
-  const front = sub === "Home" || sub.toLowerCase() === "popular";
+  if (sub === "Home") return null; // Popular is never a substitute for a personalized feed.
+  const front = sub.toLowerCase() === "popular";
   if (!front && !/^\w+$/.test(sub)) return null;
   const params = new URLSearchParams();
   if (front) params.set("sort", sort.toUpperCase());
@@ -43,6 +44,19 @@ export function feedPagePath(
       ? "/svc/shreddit/feeds/popular-feed?"
       : "/svc/shreddit/community-more-posts/" + sort + "/?") + params
   );
+}
+
+/** Ordinary Reddit pages parsed off-screen. No arbitrary redirects or query parameters. */
+export function allowedListingPath(path: unknown): path is string {
+  if (typeof path !== "string" || path.length > 512) return false;
+  const [route, query, extra] = path.split("?");
+  if (!route || extra !== undefined) return false;
+  const feed = /^\/(?:r\/\w+(?:\+\w+)*\/)?(?:(?:hot|best|new|top|rising|controversial)\/)?$/;
+  const profile = /^\/user\/[\w-]{3,20}\/(?:(?:submitted|comments|saved|hidden|upvoted|downvoted)\/)?$/;
+  return (feed.test(route) || profile.test(route)) && [...new URLSearchParams(query)].every(([key, value]) =>
+    (key === "after" && /^t[13]_[a-z0-9]{1,16}$/i.test(value)) ||
+    (key === "sort" && /^(new|hot|top|controversial)$/.test(value)) ||
+    (key === "t" && /^(hour|day|week|month|year|all)$/.test(value)));
 }
 
 /** A post's own page, for its text and media. */

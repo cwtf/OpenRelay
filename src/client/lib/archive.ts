@@ -406,13 +406,14 @@ const isGone = (item: ListingItem): boolean =>
  */
 export function withLive(
   archived: ListingItem[],
-  live: ListingItem[],
+  live: ListingItem[] | null,
   shown: ReadonlySet<string>,
 ): ArchivedResult[] {
-  const current = new Map(live.map((item) => [itemId(item), item]));
+  const current = new Map(live?.map((item) => [itemId(item), item]));
   return archived
     .filter((item) => !shown.has(itemId(item)))
     .map((copy): ArchivedResult => {
+      if (!live) return { item: copy, unverified: true };
       const now = current.get(itemId(copy));
       if (!now) return { item: copy, ...(copy.type === "comment" ? { archived: copy.comment.body } : {}), gone: true };
       if (now.type === "post" || copy.type === "post")
@@ -443,6 +444,7 @@ export function withLive(
 }
 export type ArchivedResult = {
   item: ListingItem;
+  unverified?: true;
   /** A comment's archived text, when it differs from Reddit's (or Reddit's is gone). */
   archived?: string;
   /** Reddit no longer shows it. */
