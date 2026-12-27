@@ -928,6 +928,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
       nav.openSheet((onClosed) => (
         <ReplySheet
           parentId={node.parentId}
+          postId={postId}
           {...(post ? { community: post.subreddit } : {})}
           author={node.author}
           quote=""
@@ -1154,6 +1155,21 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
   const body = postRemoved && shown === post ? undefined : shown?.body;
   const excerpt = !bodyLoaded && shown?.media.kind === "self" ? shown.excerpt : undefined;
   const translation = useTranslation(body || excerpt || "", shown?.title);
+  const editPost = post && post.media.kind === "self" && !post.crosspostParent &&
+    bodyLoaded && !archiveOnly && !post.removed && shown === post && body !== undefined
+    ? () => nav.openSheet((onClosed) => (
+        <ReplySheet
+          parentId={post.id}
+          postId={post.id}
+          author={post.author}
+          community={post.subreddit}
+          quote=""
+          editing={{ id: post.id, text: decodeEntities(body) }}
+          onClosed={onClosed}
+          onPosted={(_, text) => setPost({ ...post, body: text, excerpt: text.slice(0, 280), edited: true })}
+        />
+      ))
+    : undefined;
   const heading = <>
     {translation.result && <h1 className="post-title" dir="auto">{translation.result.title}</h1>}
     {translation.original && <h1 className="post-title translation-original">{shown?.title}</h1>}
@@ -1728,7 +1744,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
             label: "More",
             title: "Post actions",
             disabled: !post,
-            onClick: () => post && openPostActions(nav, post, undefined, nav.back, translation.menu),
+            onClick: () => post && openPostActions(nav, post, undefined, nav.back, translation.menu, editPost),
           },
         ]}
       />

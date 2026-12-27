@@ -330,6 +330,29 @@ export type ActionName = keyof typeof ACTIONS;
 export const isAction = (name: unknown): name is ActionName =>
   typeof name === "string" && Object.hasOwn(ACTIONS, name);
 
+/** Files picked during a blocked session exist only in the tab. Validate the
+ * ordinary fields without sending temporary IDs, even if JSON has recovered. */
+export function stagedMedia(name: string, args: Args) {
+  if (!args || typeof args !== "object") return false;
+  const local = (id: unknown) => typeof id === "string" && /^local-[a-f0-9-]{36}$/.test(id);
+  const me = { uh: "", id: "t2_validate", name: "" };
+  if (name === "submit_gallery" && Array.isArray(args.items) && args.items.some(item => local(item?.id))) {
+    ACTIONS.submit_gallery!.params({ ...args, items: args.items.map(item =>
+      local(item?.id) ? { ...item, id: "local" } : item) }, me);
+    return true;
+  }
+  if (name === "submit" && args.kind === "image" && local(args.url)) {
+    ACTIONS.submit!.params({ ...args, kind: "self", text: "" }, me);
+    return true;
+  }
+  if ((name === "comment" || name === "edit" || (name === "submit" && args.kind === "self")) &&
+      typeof args.text === "string" && /!\[(img|gif)\]\(local-/i.test(args.text)) {
+    ACTIONS[name]!.params(args, me);
+    return true;
+  }
+  return false;
+}
+
 /** A comment's `t1_` full name from either its full name or its bare id. */
 const fullName = (value: unknown): string | undefined => {
   if (typeof value !== "string") return undefined;

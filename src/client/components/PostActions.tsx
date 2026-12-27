@@ -32,6 +32,7 @@ export const openPostActions = (
   onHide?: (id: string) => void,
   onDeleted?: () => void,
   translationMenu?: TranslationMenu,
+  onEdit?: () => void,
 ) => {
   const own = currentAccount()?.name.toLowerCase() === post.author.toLowerCase();
   nav.openSheet((onClosed) => (
@@ -55,6 +56,9 @@ export const openPostActions = (
               onClick={run(() => nav.openPost(post))}
             />
             {translationMenu?.(close)}
+            {own && onEdit && !lemmy && site.name === "Reddit" ? (
+              <SheetItem icon="edit" label="Edit post" onClick={run(onEdit)} />
+            ) : null}
             {post.crosspostParent ? (
               <SheetItem
                 icon="crosspost"

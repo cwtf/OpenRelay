@@ -1508,6 +1508,7 @@ export const ComposeScreen = ({
 }) => {
   const nav = useNav();
   const [recipient, setRecipient] = useState(to ?? "");
+  const viewer = useAccount()?.name;
   const [title, setTitle] = useState(subject ?? "");
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
@@ -1524,7 +1525,10 @@ export const ComposeScreen = ({
     if (!ready || sending) return;
     setSending(true);
     void attempt(async () => {
-      await runAction("compose", { to: name, subject: title.trim(), text: message });
+      await runAction("compose", {
+        to: name, subject: title.trim(), text: message,
+        ...(site.name === "Reddit" && toCommunity ? { viewer } : {}),
+      });
       nav.back();
     }, "Message sent").then(() => setSending(false));
   };

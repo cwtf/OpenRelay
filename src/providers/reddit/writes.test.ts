@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { apiAction, apiUpload, apiVote, csrfToken, resetWrites, SessionUnavailable } from "./writes.ts";
+import { apiAction, apiUpload, apiVote, csrfToken, resetWrites, SessionUnavailable, stagedMedia } from "./writes.ts";
 
 type Call = { url: string; init: RequestInit | undefined };
 const json = (body: unknown, status = 200) =>
@@ -21,6 +21,24 @@ const fakeReddit = (
 };
 
 const origin = "https://www.reddit.com";
+
+test("tab-local media uses the native composer and still validates all destinations", () => {
+  const id = "local-11111111-1234-4111-8111-111111111111";
+  const photo = { sr: "test", title: "Photo", kind: "image", url: id };
+  const text = "See ![img](" + id + ")";
+  assert.equal(stagedMedia("submit", photo), true);
+  assert.equal(stagedMedia("submit_gallery", { ...photo, items: [{ id }, { id: "realmedia" }] }), true);
+  assert.equal(stagedMedia("comment", { parent: "t1_own", text }), true);
+  assert.equal(stagedMedia("edit", { id: "t1_own", text }), true);
+  assert.equal(stagedMedia("submit", { ...photo, kind: "self", text }), true);
+  assert.equal(stagedMedia("comment", { parent: "t1_own", text: "![gif](giphy|ABC)" }), false);
+  assert.equal(stagedMedia("submit", { ...photo, url: "https://example.org/" }), false);
+  assert.throws(() => stagedMedia("submit", { ...photo, sr: "../test" }), /Invalid/);
+  assert.throws(() => stagedMedia("submit", { ...photo, flair_id: "bad" }), /Invalid/);
+  assert.throws(() => stagedMedia("submit_gallery", { ...photo, items: [{ id }] }), /Invalid/);
+  assert.throws(() => stagedMedia("submit_gallery", { ...photo, items: [{ id }, { id: "!bad" }] }), /Invalid/);
+  assert.throws(() => stagedMedia("comment", { parent: "t5_test", text }), /Invalid/);
+});
 
 test("only a refused preflight can hand a save to a native control", async () => {
   const save = (fn: typeof fetch) => apiAction(fn, origin, "save", { id: "t3_abc" });

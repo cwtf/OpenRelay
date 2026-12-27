@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { nativeFixture, testNativeComposers } from "./native-composer-fixture.mjs";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { resolve } from "node:path";
 
@@ -101,6 +102,8 @@ await context.route(/^https?:/, route => {
     return route.fulfill({ status: 403, contentType: "text/html", body: "<p>blocked</p>" });
   if (path === "/") return html(post("home", "My home feed"));
   if (path === "/r/test/") return html(fixture);
+  const native = nativeFixture(url);
+  if (native) return html("<!doctype html>" + header + native);
   if (path === "/comments/abc/" || path === "/comments/abc/_/root/") return html(thread);
   if (path === "/svc/shreddit/comments/r/test/t3_abc") return html(comment);
   if (path === "/r/test/submit/") return html(submitPage(url.searchParams.get("type") === "LINK"));
@@ -124,7 +127,9 @@ try {
     await page.waitForFunction(() => document.querySelector("#openrelay-extension"));
     const reader = f => f.url().startsWith("chrome-extension://");
     const app = page.frames().find(reader) ?? await page.waitForEvent("framenavigated", reader);
-    await app.locator(path === "/r/test/" ? ".post-title" : '[data-cid="t1_root"]').first().waitFor().catch(async error => {
+    const ready = path === "/r/test/" ? ".post-title" :
+      path === "/comments/own/" ? '[data-cid="t1_mine"]' : '[data-cid="t1_root"]';
+    await app.locator(ready).first().waitFor().catch(async error => {
       console.error(errors, paths, await app.locator("body").innerText());
       throw error;
     });
@@ -181,7 +186,7 @@ try {
   await app.locator(".screen.is-detail").getByText("Native post", { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.sent), [{ sr: "test", title: "Native post", text: "Body text" }]);
   // Use the reader bridge for edge cases without publishing anything to Reddit.
-  const action = (op, args) => app.evaluate(({ op, args }) => new Promise(resolve => {
+  const bridge = (action, payload, path) => app.evaluate(({ action, payload, path }) => new Promise(resolve => {
     const id = -1;
     const receive = ({ source, data }) => {
       if (source !== parent || data?.type !== "openrelay:response" || data.id !== id) return;
@@ -189,13 +194,42 @@ try {
       resolve(data);
     };
     window.addEventListener("message", receive);
-    parent.postMessage({ type: "openrelay:request", id, action: "action", payload: { op, args } }, "https://www.reddit.com");
-  }), { op, args });
+    parent.postMessage({ type: "openrelay:request", id, action, payload, path }, "https://www.reddit.com");
+  }), { action, payload, path });
+  const action = (op, args) => bridge("action", { op, args });
+  app = await open();
+  await testNativeComposers(page, bridge);
+  assert.deepEqual(writes, []);
+  app = await open("/comments/own/");
+  await app.getByRole("button", { name: "Post actions" }).click();
+  await app.locator(".sheet-item", { hasText: "Edit post" }).click();
+  const editor = app.getByRole("textbox", { name: "Post text" });
+  assert.equal(await editor.inputValue(), "Original body");
+  await editor.fill("Changed in OpenRelay");
+  await app.getByRole("button", { name: "Save", exact: true }).click();
+  await app.locator(".toast", { hasText: "Edit saved" }).waitFor();
+  await editor.waitFor({ state: "detached" });
+  await app.getByText("Changed in OpenRelay", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.sent), ["Changed in OpenRelay"]);
+  app = await open();
+  await app.getByRole("button", { name: "Open menu" }).click();
+  await app.locator(".drawer-item", { hasText: "New Post" }).click();
+  const compose = app.locator(".screen").last();
+  await compose.getByLabel("Subreddit").fill("native");
+  await compose.getByRole("button", { name: "Flair", exact: true }).click();
+  await app.getByText("Topic", { exact: true }).click();
+  await compose.getByLabel("Flair text").fill("Custom");
+  await compose.getByLabel("Title").fill("Media");
+  await compose.getByLabel("Text (optional)").fill("Body");
+  await compose.getByRole("button", { name: "Post", exact: true }).click();
+  await app.locator(".toast", { hasText: "Posted" }).waitFor();
+  assert.equal(await page.evaluate(() => window.sent[0][1]), "Custom");
+  app = await open();
   const link = { viewer: "dom_user", kind: "link", sr: "test", title: "Native post", url: "https://example.org/article" };
   const before = paths.filter(p => p === "/r/test/submit/").length;
   assert.match((await action("submit", { ...link, viewer: "previous_user" })).error, /draft/);
   assert.match((await action("comment", { viewer: "dom_user", parent: "t4_msg", text: "Private" })).error, /draft/);
-  assert.match((await action("comment", { viewer: "dom_user", parent: "t3_abc", text: "![img](asset)" })).error, /draft/);
+  assert.match((await action("comment", { viewer: "dom_user", parent: "t3_abc", text: "![img](asset)" })).error, /Reattach/);
   assert.equal(paths.filter(p => p === "/r/test/submit/").length, before);
   formMode = "wrong";
   assert.match((await action("submit", link)).error, /draft/);
@@ -205,7 +239,7 @@ try {
   assert.equal((await action("submit", link)).value?.id, "t3_linked");
   formMode = "unconfirmed";
   assert.match((await action("submit", link)).error, /Check Reddit before trying again/);
-  assert.deepEqual(await page.evaluate(() => window.sent.slice(1)), Array(2).fill({
+  assert.deepEqual(await page.evaluate(() => window.sent), Array(2).fill({
     sr: "test", title: link.title, url: link.url,
   }));
   assert.equal(await page.locator("html > iframe").count(), 0);

@@ -59,6 +59,7 @@ export function bridge<T>(
     | "communities"
     | "membership"
     | "listing-page"
+    | "post-flairs"
     | "json"
     | "search-page"
     | "html"

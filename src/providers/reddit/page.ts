@@ -1,7 +1,8 @@
 import type { PageProvider, PageRequest } from "../types";
-import { apiAction, apiUpload, apiVote, csrfToken, SessionUnavailable } from "./writes";
+import { apiAction, apiUpload, apiVote, csrfToken, SessionUnavailable, stagedMedia } from "./writes";
 import { nativeToggle, pageAccount, pageCommunities, pageMembership } from "./dom";
-import { nativeCompose } from "./composer";
+import { nativeCompose, nativeFlairs } from "./composer";
+import { rememberFile } from "./nativeMedia";
 import { decodeImage } from "../upload";
 import { forwardVote, readNativeVote, isThingId } from "./votes";
 import { allowedJsonPath, CHAT_BADGE, normalizeAccount, parseRoute } from "./reddit";
@@ -94,6 +95,7 @@ function moreCommentsForm(cursor: string) {
   return form;
 }
 
+let blockedViewer: string | undefined;
 async function handle(
   { action, path, payload }: PageRequest,
   active: boolean,
@@ -132,16 +134,21 @@ async function handle(
       ]),
     );
   }
+  if (action === "post-flairs" && active && typeof path === "string" && /^[a-z0-9][a-z0-9_]{1,20}$/i.test(path))
+    return nativeFlairs(path);
   if (action === "action") {
     if (!active) throw new Error("OpenRelay is not active");
     const startedOn = location.href;
+    const stillHere = () => document.body?.inert && location.href === startedOn;
+    if (stagedMedia(payload?.op, payload?.args))
+      return nativeCompose(payload.op, payload.args, stillHere);
     try {
       return await apiAction(fetch, location.origin, payload?.op, payload?.args);
     } catch (error) {
       // The user may have left the reader while the session check was pending.
-      const stillHere = () => document.body?.inert && location.href === startedOn;
       if (error instanceof SessionUnavailable && stillHere()) {
-        if (payload.op === "submit" || payload.op === "comment")
+        if (["submit", "submit_gallery", "comment", "edit"].includes(payload.op) ||
+            (payload.op === "compose" && payload.args.to.startsWith("/r/")))
           return nativeCompose(payload.op, payload.args, stillHere);
         if (await nativeToggle(document, payload.op, payload.args)) return {};
       }
@@ -151,7 +158,12 @@ async function handle(
   if (action === "upload") {
     if (!active) throw new Error("OpenRelay is not active");
     // The CSRF token, like the modhash, stays in the content script.
-    return apiUpload(fetch, location.origin, decodeImage(payload?.file), csrfToken(document.cookie));
+    const image = decodeImage(payload?.file);
+    const viewer = pageAccount(document)?.name;
+    if (viewer && viewer === blockedViewer) return rememberFile(viewer, image);
+    const uploaded = await apiUpload(fetch, location.origin, image, csrfToken(document.cookie));
+    if (viewer) rememberFile(viewer, image, uploaded);
+    return uploaded;
   }
   if (action === "muted") {
     // Reddit's own muted list lives on new Reddit's settings page.
@@ -173,6 +185,7 @@ async function handle(
     throw new Error("Unsupported request");
   }
   if (action === "me") {
+    blockedViewer = undefined;
     // Only the name, picture and unread counts reach the reader, never the
     // session modhash.
     const response = await fetch(new URL("/api/me.json", location.origin), {
@@ -186,6 +199,8 @@ async function handle(
     }
     if (response.status === 403 || response.status === 401 || response.ok) {
       const viewer = await whenRendered(() => pageAccount(document));
+      if (response.status === 403 || (response.ok && response.headers.get("content-type")?.includes("html")))
+        blockedViewer = viewer?.name;
       if (viewer !== undefined) return viewer;
     }
     throw new Error("Could not verify your Reddit account. Try Original Reddit.");

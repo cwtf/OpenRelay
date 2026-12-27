@@ -37,7 +37,6 @@ import { Sheet } from "./Sheet";
 import { useWritingAssist } from "./WritingAssist";
 
 const DRAFTS = "reply-drafts";
-const MAX_LENGTH = 10000;
 
 const loadDraft = (parentId: string) =>
   readJson<Record<string, string>>(DRAFTS, {})[parentId] ?? "";
@@ -126,6 +125,8 @@ export const ReplySheet = ({
   const accounts = useAccounts();
   // Edits keep their own drafts, separate from replies to the same item.
   const draftKey = editing ? `edit:${editing.id}` : parentId;
+  const editingPost = editing?.id.startsWith("t3_");
+  const MAX_LENGTH = editingPost ? 40000 : 10000;
   const [text, setText] = useState(() => loadDraft(draftKey) || editing?.text || "");
   const [preview, setPreview] = useState(false);
   const [sending, setSending] = useState(false);
@@ -266,7 +267,7 @@ export const ReplySheet = ({
     const local = copyInfo(item);
     const redditImage = reuseSite === "Reddit" && canAttach && reuploads(item, allowed);
     const gifFile = reuseSite === "Reddit" && canAttach && item.giphy && local &&
-      allowed?.includes("animated") && !allowed.includes("giphy");
+      (account?.fromPage || (allowed?.includes("animated") && !allowed.includes("giphy")));
     if (asFile || redditImage || gifFile) {
       // Only a link-only Reddit image needs a permission prompt on this click.
       const access = !local && redditImage ? mediaAccess() : Promise.resolve(null);
@@ -305,7 +306,9 @@ export const ReplySheet = ({
     const fallback = withLinks(text, links);
     runAction(editing ? "edit" : "comment", {
       ...(editing ? { id: editing.id } : { parent: parentId }),
-      ...(site.name === "Reddit" && !editing ? { viewer: account?.name, postId } : {}),
+      ...(site.name === "Reddit" ? {
+        viewer: account?.name, postId, ...(editing ? { original: editing.text } : {}),
+      } : {}),
       text,
       ...(fallback !== text ? { fallback } : {}),
     })
@@ -330,7 +333,7 @@ export const ReplySheet = ({
   };
 
   return (
-    <Sheet title={editing ? "Edit comment" : `Reply to ${author}`} onClosed={onClosed}>
+    <Sheet title={editingPost ? "Edit post" : editing ? "Edit comment" : `Reply to ${author}`} onClosed={onClosed}>
       {(close) =>
         !account ? (
           <div className="composer">
@@ -375,8 +378,8 @@ export const ReplySheet = ({
                 autoFocus
                 value={text}
                 maxLength={MAX_LENGTH}
-                placeholder="Write a reply"
-                aria-label={editing ? "Comment text" : "Reply"}
+                placeholder={editing ? "Edit text" : "Write a reply"}
+                aria-label={editingPost ? "Post text" : editing ? "Comment text" : "Reply"}
                 onChange={(event) => setText(event.target.value)}
                 onPaste={(event) => {
                   const file = event.clipboardData.files[0];

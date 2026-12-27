@@ -847,7 +847,9 @@ async function fetchRules(sub: string): Promise<SubredditRule[]> {
 }
 
 async function fetchLinkFlairs(sub: string): Promise<PostFlair[]> {
-  return normalizeLinkFlairs(await json(prefix(sub) + "/api/link_flair_v2.json?raw_json=1"));
+  return orHtml("flair:" + sub.toLowerCase(),
+    async () => normalizeLinkFlairs(await json(prefix(sub) + "/api/link_flair_v2.json?raw_json=1")),
+    () => bridge<PostFlair[]>("post-flairs", sub));
 }
 
 async function fetchModerators(sub: string): Promise<Moderator[]> {
@@ -866,7 +868,7 @@ async function fetchWiki(sub: string): Promise<string> {
  * among the account's posts once Reddit has made it, so they get longer
  * than other writes.
  */
-const LONG_WRITES = ["comment", "edit", "submit", "submit_gallery"];
+const LONG_WRITES = ["comment", "edit", "submit", "submit_gallery", "compose"];
 const WRITE_TIMEOUT = 60000;
 
 const runAction = (
@@ -877,7 +879,8 @@ const runAction = (
     "action",
     undefined,
     { op, args },
-    LONG_WRITES.includes(op) ? WRITE_TIMEOUT : undefined,
+    LONG_WRITES.includes(op) ? (args.kind === "image" || op === "submit_gallery" ||
+      String(args.text ?? "").includes("![") ? WRITE_TIMEOUT + UPLOAD_TIMEOUT : WRITE_TIMEOUT) : undefined,
   );
 
 /**
