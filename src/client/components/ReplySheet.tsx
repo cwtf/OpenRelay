@@ -99,6 +99,8 @@ const useCommentMedia = (community: string | undefined): string[] | undefined =>
 type ReplySheetProps = {
   /** The post (`t3_`), comment (`t1_`) or message (`t4_`) replied to. */
   parentId: string;
+  /** Thread to open when Reddit's native reply editor isn't on this page. */
+  postId?: string | undefined;
   /** The community it's in, whose rules say which images comments may embed. */
   community?: string;
   author: string;
@@ -112,6 +114,7 @@ type ReplySheetProps = {
 
 export const ReplySheet = ({
   parentId,
+  postId,
   community,
   author,
   quote,
@@ -302,6 +305,7 @@ export const ReplySheet = ({
     const fallback = withLinks(text, links);
     runAction(editing ? "edit" : "comment", {
       ...(editing ? { id: editing.id } : { parent: parentId }),
+      ...(site.name === "Reddit" && !editing ? { viewer: account?.name, postId } : {}),
       text,
       ...(fallback !== text ? { fallback } : {}),
     })

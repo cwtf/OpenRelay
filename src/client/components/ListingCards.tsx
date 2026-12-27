@@ -149,6 +149,7 @@ export const CommentCard = ({
         nav.openSheet((onClosed) => (
           <ReplySheet
             parentId={comment.id}
+            postId={comment.postId}
             community={comment.subreddit}
             author={comment.author}
             quote={comment.body}

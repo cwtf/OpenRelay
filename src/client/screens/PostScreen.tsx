@@ -871,6 +871,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
     nav.openSheet((onClosed) => (
       <ReplySheet
         parentId={parentId}
+        postId={postId}
         {...(post ? { community: post.subreddit } : {})}
         author={author}
         quote={quote}

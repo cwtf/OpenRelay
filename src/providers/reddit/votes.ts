@@ -23,12 +23,8 @@ export const identity = (el: Element) => {
   return null;
 };
 function parent(el: Element): Element | null {
-  return (
-    el.parentElement ??
-    (el.getRootNode() instanceof ShadowRoot
-      ? (el.getRootNode() as ShadowRoot).host
-      : null)
-  );
+  // Same-origin composer frames have their own ShadowRoot constructor.
+  return el.parentElement ?? (el.getRootNode() as ShadowRoot).host ?? null;
 }
 /** Stay within the exact post/comment, including across open shadow boundaries. */
 export function belongsTo(el: Element, id: string): boolean {

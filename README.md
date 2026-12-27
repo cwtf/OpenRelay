@@ -252,7 +252,11 @@ The reader is served from the app's own `https://appassets.androidplatform.net` 
 
 If Reddit blocks a JSON read, OpenRelay automatically tries the matching Reddit page where supported. This can keep Home, community and combined feeds, posts, comments, search results and profile listings available. The reader retries JSON on a later request after a minute. Private communities and rate limits still apply. Pages may contain fewer results, details or replies. Home stops when Reddit stops supplying posts.
 
-If Reddit's account endpoint is blocked, the drawer can show the account in the page header and the communities visible in the sidebar. These are temporary and never replace a saved sign-in or a complete subscription list. Voting uses native controls when available. Save, Unsave, Join and Leave can use a matching control on the underlying page if the API can't start the write. This won't work for items that are only in the reader or controls hidden inside a menu. For posting, messaging, moderation and other unavailable actions, use **Original**. No setting is required.
+If Reddit's account endpoint is blocked, the drawer can show the account in the page header and the communities visible in the sidebar. These are temporary and never replace a saved sign-in or a complete subscription list. Voting uses native controls when available. Save, Unsave, Join and Leave can use a matching control on the underlying page if the API can't start the write. This won't work for items that are only in the reader or controls hidden inside a menu.
+
+When you press **Send** on a public reply or **Post** on a text or link post, a blocked session lookup automatically switches OpenRelay to Reddit's own editor. It uses the current thread when possible. Otherwise it loads the thread or submission form in a temporary frame on the same Reddit site. It checks the signed-in account and destination, leaves existing drafts alone and looks for the new comment or post before clearing your draft. It never repeats an API submission through the editor. If confirmation is missing, **check Reddit before sending again**.
+
+This depends on Reddit allowing the page to load and exposing recognizable controls. Rich text editors accept plain text through this fallback. Formatting needs a Markdown field. Use **Original** for unavailable editors, media uploads, flair or options the form doesn't expose, edits, private messages and moderation.
 
 Reddit-hosted videos use HLS streaming to play their separate audio and video tracks together. If streaming fails, the viewer falls back to the MP4 and shows **Audio unavailable**; that fallback may have no sound. Videos without a playlist use their MP4 directly. The reader opens on feed, post and search pages. It has its own profile, inbox, moderator and friends screens, but Reddit's own pages for those, and settings, stay native when you open them directly. The address bar keeps the original Reddit URL while navigating inside the reader; use Share/Copy link for the selected post. **Original** returns to the original page.
 
@@ -277,7 +281,7 @@ npm run test:browser
 
 Set `PLAYWRIGHT_MODULE` to a Playwright module URL or `CHROMIUM_PATH` to an installed Chromium executable when using shared tooling. Test profiles/screenshots are written under ignored `test-results/`.
 
-The DOM fallback test (`tools/dom-smoke.mjs`) keeps the fixture page signed in while refusing every Reddit `.json` request. It checks native Save and Join clicks, Home, profiles, search, partial sidebar data, preservation of saved account and subscription data, and recovery in the same tab.
+The DOM fallback test (`tools/dom-smoke.mjs`) keeps the fixture page signed in while refusing Reddit `.json` requests. It checks native Save and Join clicks, top-level and nested replies, text and link posts, account and community mismatches, draft preservation and unconfirmed submissions. It also covers Home, profiles, search, partial sidebar data, preservation of saved account and subscription data, and recovery in the same tab. No test publishes to Reddit.
 
 The AI test (`tools/ai-smoke.mjs`) uses a fixture provider and Reddit data to check setup, dragging, both window sizes, thread context, research, source navigation and disconnect. It needs no API key.
 

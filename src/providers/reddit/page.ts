@@ -1,6 +1,7 @@
 import type { PageProvider, PageRequest } from "../types";
 import { apiAction, apiUpload, apiVote, csrfToken, SessionUnavailable } from "./writes";
 import { nativeToggle, pageAccount, pageCommunities, pageMembership } from "./dom";
+import { nativeCompose } from "./composer";
 import { decodeImage } from "../upload";
 import { forwardVote, readNativeVote, isThingId } from "./votes";
 import { allowedJsonPath, CHAT_BADGE, normalizeAccount, parseRoute } from "./reddit";
@@ -138,9 +139,12 @@ async function handle(
       return await apiAction(fetch, location.origin, payload?.op, payload?.args);
     } catch (error) {
       // The user may have left the reader while the session check was pending.
-      if (error instanceof SessionUnavailable && document.body.inert && location.href === startedOn &&
-          await nativeToggle(document, payload.op, payload.args))
-        return {};
+      const stillHere = () => document.body?.inert && location.href === startedOn;
+      if (error instanceof SessionUnavailable && stillHere()) {
+        if (payload.op === "submit" || payload.op === "comment")
+          return nativeCompose(payload.op, payload.args, stillHere);
+        if (await nativeToggle(document, payload.op, payload.args)) return {};
+      }
       throw error;
     }
   }

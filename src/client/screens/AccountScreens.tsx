@@ -518,6 +518,7 @@ function useInboxActions(update: (change: (items: InboxItem[]) => InboxItem[]) =
         nav.openSheet((onClosed) => (
           <ReplySheet
             parentId={item.id}
+            postId={item.postId}
             {...(item.subreddit ? { community: item.subreddit } : {})}
             author={item.author}
             quote={item.body}
@@ -1175,6 +1176,7 @@ export const SubmitScreen = ({
 }) => {
   const nav = useNav();
   const [kind, setKind] = useState<PostKind>(initialKind);
+  const account = useAccount();
   const [sr, setSr] = useState(sub ?? "");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -1272,6 +1274,7 @@ export const SubmitScreen = ({
     setSending(true);
     const common = {
       sr: community,
+      ...(site.name === "Reddit" ? { viewer: account?.name } : {}),
       title: title.trim(),
       ...options,
       ...(flair
