@@ -13,6 +13,7 @@ import {
   dayStart,
   removedComments,
   sortArchived,
+  waybackUrl,
   withArchived,
   withArchivedPost,
   withLive,
@@ -166,6 +167,72 @@ test("builds a whole thread from the archive, blanking author deletions", async 
     sortArchived(page.comments, "new").map((c) => c.id),
     ["t1_a", "t1_z"],
   );
+});
+
+test("PullPush gets only missing IDs, excluding known deletions, and ignores unrelated hits", async () => {
+  const deleted = new Set<string>();
+  serve({
+    "/api/posts/ids": { data: [{ id: "p", title: "Gone", removed_by_category: "deleted" }] },
+    "/api/comments/ids": { data: [
+      comment("a", "Private", { _meta: { removal_type: "deleted" } }).data,
+      comment("b", "[removed]").data,
+    ] },
+    "/reddit/search/comment/": { data: [
+      comment("a", "Never show").data,
+      comment("b", "Found").data,
+      comment("c", "[deleted]").data,
+      comment("other", "Wrong ID").data,
+    ] },
+  });
+  const primary = { source: "Arctic Shift" as const, deleted };
+  const backup = { source: "PullPush" as const, deleted };
+  await assert.rejects(archivedPost("t3_p", primary), ArchiveError);
+  await assert.rejects(archivedPost("t3_p", backup), ArchiveError);
+  const ids = ["t1_a", "t1_b", "t1_c"];
+  assert.equal((await archivedComments(ids, primary)).size, 0);
+  const found = await archivedComments(ids, backup);
+  assert.deepEqual([...found.keys()], ["t1_b"]);
+  assert.equal(found.get("t1_b")?.body, "Found");
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2]?.url.origin, "https://api.pullpush.io");
+  assert.equal(requests[2]?.url.searchParams.get("ids"), "b,c");
+  assert.equal(requests[2]?.init.credentials, "omit");
+  assert.equal(requests[2]?.init.referrerPolicy, "no-referrer");
+});
+
+test("PullPush rebuilds a bounded thread from unordered comments, excluding other threads", async () => {
+  const lookup = { source: "PullPush" as const, deleted: new Set<string>() };
+  const post = { id: "p", title: "Right", selftext: "Body", is_self: true };
+  serve({
+    "/reddit/search/submission/": { data: [{ ...post, id: "q", title: "Wrong" }, post] },
+    "/reddit/search/comment/": { data: [
+      comment("b", "Reply", { link_id: "t3_p", parent_id: "t1_a" }).data,
+      comment("a", "Deleted later", { link_id: "t3_p", parent_id: "t3_p", _meta: { removal_type: "deleted" } }).data,
+      comment("c", "Unrelated", { link_id: "t3_q" }).data,
+      comment("d", "Orphan", { link_id: "t3_p", parent_id: "t1_unknown" }).data,
+    ] },
+  });
+  const result = await archivedThread("t3_p", 100, lookup);
+  assert.equal(requests[0]?.url.searchParams.get("ids"), "p");
+  assert.equal(requests[1]?.url.searchParams.get("link_id"), "t3_p");
+  assert.equal(requests[1]?.url.searchParams.get("size"), "100");
+  assert.equal(result.post.title, "Right");
+  assert.deepEqual(result.comments.map((c) => c.body), ["[deleted]", "Orphan"]);
+  assert.equal(result.comments[0]?.replies[0]?.body, "Reply");
+  assert.equal(result.moreComments, false);
+  serve({ "/reddit/search/submission/": { data: [post] } });
+  const partial = await archivedThread("p", 100, lookup);
+  assert.equal(partial.post.body, "Body");
+  assert.match(partial.notice!, /Couldn't load comments/);
+});
+
+test("Wayback gets the thread path without tracking data or a focused comment", () => {
+  const prefix = "https://web.archive.org/web/*/https://www.reddit.com";
+  assert.equal(waybackUrl("t3_p", "https://old.reddit.com/r/sub/comments/p/title/c/?context=3#foo"),
+    prefix + "/r/sub/comments/p/title/");
+  assert.equal(waybackUrl("p", "/r/sub/comments/p/title/?utm_source=share"), prefix + "/r/sub/comments/p/title/");
+  assert.equal(waybackUrl("p", "https://www.reddit.com/r/sub/comments/other/title/"), prefix + "/comments/p/");
+  assert.equal(waybackUrl("t3_p"), prefix + "/comments/p/");
 });
 
 test("loads a comment's replies from the archive's subtree", async () => {

@@ -4245,11 +4245,22 @@ button.appbar-title {
   color: var(--admin);
 }
 
+.archive-backups,
 .archive-refused-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
+}
+
+.archive-backups {
+  padding: 0 8px 6px;
+  gap: 0;
+}
+
+.archive-backups .btn.is-text {
+  padding: 0 10px;
+  font-size: 13.5px;
 }
 
 .action-circle.is-score {

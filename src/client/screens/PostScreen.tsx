@@ -16,6 +16,7 @@ import {
   type PostDetail,
   type PostSummary,
 } from "../../shared/api";
+import { pageUrl } from "../../extension/bridge";
 import { useNav, usePane } from "../app/nav";
 import { usePrefs } from "../app/prefs";
 import { CommentRow, MoreRow, type CommentSwipe } from "../components/CommentRow";
@@ -41,6 +42,7 @@ import { isLemmyItem } from "../lib/hybrid";
 import {
   ARCHIVE_NAME,
   ARCHIVE_SORTS,
+  PULLPUSH_LIMIT,
   ArchiveError,
   archivedComments,
   archivedPost,
@@ -48,6 +50,8 @@ import {
   archivedThread,
   removedComments,
   sortArchived,
+  waybackUrl,
+  type ArchiveSource,
   withArchived,
   withArchivedPost,
   type ArchiveFailure,
@@ -192,6 +196,9 @@ const inTree = (nodes: CommentNode[], id: string): boolean =>
  * already looked up; `show` switches between them and Reddit's version.
  */
 type Restore = {
+  source: ArchiveSource;
+  pullPushCount?: number;
+  deleted: ReadonlySet<string>;
   status: "idle" | "loading" | "done" | ArchiveFailure;
   post?: PostDetail;
   postTried: boolean;
@@ -200,6 +207,8 @@ type Restore = {
   show: boolean;
 };
 const NO_RESTORE: Restore = {
+  source: ARCHIVE_NAME,
+  deleted: new Set(),
   status: "idle",
   postTried: false,
   comments: new Map(),
@@ -356,12 +365,13 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
   }, [load, sort]);
 
   /** Rebuilds the thread from the archive, for a post Reddit refuses. */
-  const restoreThread = async (nextLimit: number) => {
+  const restoreThread = async (nextLimit: number, source: ArchiveSource = ARCHIVE_NAME) => {
+    const deleted = new Set(restore.deleted);
     const first = !archiveOnlyRef.current;
-    if (first) setRestore((current) => ({ ...current, status: "loading" }));
+    if (first) setRestore((current) => ({ ...current, source, status: "loading" }));
     else setStatus("more");
     try {
-      const page = await archivedThread(postId, nextLimit);
+      const page = await archivedThread(postId, nextLimit, { source, deleted });
       requestId.current++; // Drop any Reddit request still on its way.
       archiveOnlyRef.current = true;
       setArchiveOnly(true);
@@ -372,13 +382,14 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
       captureLayout();
       setTree(page.comments);
       setMoreRoot(page.moreComments);
-      setNotice("");
+      setNotice(page.notice ?? "");
       setStatus("idle");
       setRestore((current) => ({ ...current, status: "done" }));
     } catch (err) {
       if (first)
         setRestore((current) => ({
           ...current,
+          deleted,
           status: err instanceof ArchiveError ? err.kind : "unreachable",
         }));
       else {
@@ -389,39 +400,41 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
   };
 
   /** Fills in the removed post and comments Reddit still shows. */
-  const restoreRemoved = async (postIsRemoved: boolean, ids: string[]) => {
+  const restoreRemoved = async (wantPost: boolean, ids: string[], source: ArchiveSource) => {
     if (!post) return;
-    const wantPost = postIsRemoved && !restore.postTried;
-    setRestore((current) => ({ ...current, status: "loading" }));
-    try {
-      const [copy, found] = await Promise.all([
-        wantPost
-          ? archivedPost(post.id).catch((err: unknown) => {
-              if (err instanceof ArchiveError && err.kind === "missing")
-                return undefined;
-              throw err;
-            })
-          : undefined,
-        ids.length
-          ? archivedComments(ids)
-          : new Map<string, CommentNode>(),
-      ]);
-      captureLayout();
-      setRestore((current) => {
-        const comments = new Map([...current.comments, ...found]);
-        const kept = copy ?? current.post;
-        return {
-          status: kept || comments.size ? "done" : "missing",
-          ...(kept ? { post: kept } : {}),
-          postTried: current.postTried || wantPost,
-          comments,
-          tried: new Set([...current.tried, ...ids]),
-          show: true,
-        };
-      });
-    } catch {
-      setRestore((current) => ({ ...current, status: "unreachable" }));
-    }
+    const lookup = { source, deleted: new Set(restore.deleted) };
+    setRestore((current) => ({ ...current, source, status: "loading" }));
+    // Keep the post if comments fail, and vice versa.
+    const [copy, found] = await Promise.allSettled([
+      wantPost ? archivedPost(post.id, lookup) : undefined,
+      archivedComments(ids, lookup),
+    ]);
+    const postFailed = copy.status === "rejected" &&
+      !(copy.reason instanceof ArchiveError && copy.reason.kind === "missing");
+    captureLayout();
+    setRestore((current) => {
+      const comments = new Map(current.comments);
+      const tried = new Set(current.tried);
+      if (found.status === "fulfilled") {
+        for (const [id, node] of found.value) comments.set(id, node);
+        for (const id of ids) tried.add(id);
+      }
+      const restored = copy.status === "fulfilled" ? copy.value : undefined;
+      const kept = restored ?? current.post;
+      const added = Number(Boolean(restored)) + comments.size - current.comments.size;
+      return {
+        source,
+        pullPushCount: source === "PullPush" ? (current.pullPushCount ?? 0) + added : current.pullPushCount,
+        deleted: lookup.deleted,
+        status: postFailed || found.status === "rejected" ? "unreachable"
+          : kept || comments.size ? "done" : "missing",
+        post: kept,
+        postTried: current.postTried || (wantPost && !postFailed),
+        comments,
+        tried,
+        show: true,
+      };
+    });
   };
 
   const loadMoreRoot = (): Promise<void> => {
@@ -562,14 +575,15 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
 
   // What the archive can restore in a thread Reddit still shows. Removals by
   // their authors are left alone. The archive only has Reddit's posts.
+  const canRestore = site.features.archive && !isLemmyItem(postId);
   const postRemoved =
-    site.features.archive &&
+    canRestore &&
     !archiveOnly && bodyLoaded && post?.removed && post.removed !== "author"
       ? post.removed
       : undefined;
   const removedIds = useMemo(
-    () => (tree && !archiveOnly && site.features.archive ? removedComments(tree) : []),
-    [tree, archiveOnly],
+    () => (tree && !archiveOnly && canRestore ? removedComments(tree) : []),
+    [tree, archiveOnly, canRestore],
   );
   const untried = removedIds.filter((id) => !restore.tried.has(id));
   const shownTree = useMemo(
@@ -1148,7 +1162,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
   );
 
   const shown: PostDetail | null =
-    post && restore.show && restore.post && !archiveOnly
+    post && postRemoved && restore.show && restore.post
       ? withArchivedPost(post, restore.post)
       : post;
   // A removed post's "[removed]" body gives way to the restore bar.
@@ -1183,6 +1197,26 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
     </p>
   ) : null;
 
+  const waybackButton = (
+    <button
+      type="button"
+      className="btn is-text"
+      onClick={() => openUrl(waybackUrl(postId, post?.permalink ?? pageUrl.href))}
+    >
+      <Icon name="external" /> Wayback Machine
+    </button>
+  );
+  const backups = (tryPullPush: () => void) => (
+    <div className="archive-backups">
+      {restore.source !== "PullPush" ? (
+        <button type="button" className="btn is-text" title="Send missing IDs to PullPush" onClick={tryPullPush}>
+          Try PullPush
+        </button>
+      ) : null}
+      {waybackButton}
+    </div>
+  );
+
   /** The bar on a removed post, or above removed comments, that restores
    *  them from the archive when pressed, and reports what it found. */
   const restoreBar = () => {
@@ -1197,8 +1231,13 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
         {label}
       </button>
     );
+    const missingPost = Boolean(postRemoved && !restore.post && !restore.deleted.has(postId));
+    const missingIds = removedIds.filter((id) =>
+      !restore.comments.has(id) && !restore.deleted.has(id) &&
+      (restore.tried.has(id) || restore.status === "unreachable"));
+    const tryPullPush = () => void restoreRemoved(missingPost, missingIds, "PullPush");
     const restoreButton = (label: string) =>
-      button(label, () => void restoreRemoved(Boolean(postRemoved), untried));
+      button(label, () => void restoreRemoved(missingPost && !restore.postTried, untried, ARCHIVE_NAME));
     let icon: IconName = "shield";
     let message = lead;
     let failed = false;
@@ -1208,17 +1247,17 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
         actions = restoreButton("Restore from archive");
         break;
       case "loading":
-        message = "Looking in the archive…";
+        message = `Looking in ${restore.source}…`;
         break;
       case "unreachable":
         icon = "info";
-        message = new ArchiveError("unreachable").message;
+        message = `Couldn't reach ${restore.source}.`;
         failed = true;
-        actions = restoreButton("Retry");
+        actions = restore.source === "PullPush" ? button("Retry PullPush", tryPullPush) : restoreButton("Retry");
         break;
       case "missing":
         icon = "info";
-        message = `The archive has no copy of ${
+        message = `${restore.source} has no copy of ${
           !postRemoved
             ? "these comments"
             : restore.tried.size
@@ -1244,6 +1283,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
           restore.tried.size
             ? `${[...restore.tried].filter((id) => restore.comments.has(id)).length} of ${plural(restore.tried.size, "comment")}`
             : "",
+          restore.pullPushCount === undefined ? "" : `${restore.pullPushCount} from PullPush`,
         ]
           .filter(Boolean)
           .join(" · ");
@@ -1272,8 +1312,10 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
           </div>
         </div>
         {restore.status === "idle" || restore.status === "loading" ? (
-          <p className="archive-note">{ARCHIVE_NOTE}</p>
-        ) : null}
+          <p className="archive-note">
+            {restore.source === "PullPush" ? "PullPush receives only the missing IDs." : ARCHIVE_NOTE}
+          </p>
+        ) : restore.show && (missingPost || missingIds.length) ? backups(tryPullPush) : null}
       </>
     );
   };
@@ -1283,7 +1325,9 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
     const removedBy = post?.removed && post.removed !== "author" ? post.removed : undefined;
     const failed = restore.status === "missing" || restore.status === "unreachable";
     const message = failed
-      ? new ArchiveError(restore.status as ArchiveFailure).message
+      ? restore.source === "PullPush"
+        ? restore.status === "missing" ? "PullPush has no copy of this thread." : "Couldn't reach PullPush."
+        : new ArchiveError(restore.status as ArchiveFailure).message
       : removedBy
         ? `This post was removed by ${removedBy === "reddit" ? "Reddit" : "the moderators"}, and Reddit no longer shows the thread.`
         : /\((403|404)\)|unavailable/.test(error)
@@ -1315,16 +1359,18 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
               type="button"
               className="btn is-tonal"
               disabled={loading}
-              onClick={() => void restoreThread(ARCHIVE_LIMIT)}
+              onClick={() => void restoreThread(ARCHIVE_LIMIT, restore.source)}
             >
               {loading ? (
                 <>
-                  <span className="spinner" aria-hidden /> Looking in the archive…
+                  <span className="spinner" aria-hidden /> Looking in {restore.source}…
                 </>
               ) : (
                 <>
                   <Icon name="archive" />
-                  {restore.status === "unreachable" ? "Retry archive" : "Restore from archive"}
+                  {restore.status === "unreachable"
+                    ? restore.source === "PullPush" ? "Retry PullPush" : "Retry archive"
+                    : "Restore from archive"}
                 </>
               )}
             </button>
@@ -1342,7 +1388,15 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
             </button>
           )}
         </div>
-        {failed ? null : <p className="archive-note">{ARCHIVE_NOTE}</p>}
+        {failed ? (
+          !restore.deleted.has(postId) && post?.removed !== "author"
+            ? backups(() => void restoreThread(ARCHIVE_LIMIT, "PullPush"))
+            : null
+        ) : (
+          <p className="archive-note">
+            {restore.source === "PullPush" ? "PullPush receives this post's ID." : ARCHIVE_NOTE}
+          </p>
+        )}
       </div>
     );
   };
@@ -1467,8 +1521,10 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
           <div className="archive-banner" role="status">
             <Icon name="archive" />
             <span>
-              Archived copy. Reddit no longer shows this thread, so voting and
-              replying are off.
+              {restore.source === "PullPush"
+                ? `PullPush copy · up to ${PULLPUSH_LIMIT} comments.`
+                : "Archived copy."}{" "}
+              Reddit no longer shows this thread, so voting and replying are off.
             </span>
           </div>
         ) : null}
@@ -1611,7 +1667,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
               {notice}
             </div>
           ) : null}
-          {status === "error" && !bodyLoaded && site.features.archive ? (
+          {status === "error" && !bodyLoaded && canRestore && post?.removed !== "author" ? (
             refusedPanel()
           ) : status === "error" ? (
             <div className="comments-empty">
@@ -1621,7 +1677,10 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
               </button>
             </div>
           ) : null}
-          {tree && !tree.length ? (
+          {archiveOnly && restore.source === "PullPush" ? (
+            <div className="archive-backups">{waybackButton}</div>
+          ) : null}
+          {tree && !tree.length && !(archiveOnly && notice) ? (
             <div className="comments-empty">
               {archiveOnly
                 ? "The archive has no comments for this post."

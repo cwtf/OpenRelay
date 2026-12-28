@@ -17,15 +17,16 @@ import { matchesText, webSearchText, type CommentQuery } from "../../providers/c
 import { itemId, itemText } from "../../providers/profileSearch.ts";
 
 /**
- * Copies of removed threads from Arctic Shift, a community archive that saves
- * Reddit posts and comments within minutes of posting. Nothing is fetched
- * until the reader presses "Restore from archive" on a post, or "Search more
- * on Arctic Shift" under a profile's search. The reader fetches from
+ * Arctic Shift handles restoration and profile search. A separate tap asks
+ * PullPush for missing items in a thread. The reader fetches from
  * its own frame, so requests carry only the IDs, or the username and search:
  * no Reddit cookies and no referrer.
  */
 const ARCHIVE = "https://arctic-shift.photon-reddit.com/api";
 export const ARCHIVE_NAME = "Arctic Shift";
+export type ArchiveSource = typeof ARCHIVE_NAME | "PullPush";
+/** Remember author deletions across providers, even if another request fails. */
+type Lookup = { source: ArchiveSource; deleted: Set<string> };
 
 export type ArchiveFailure = "missing" | "unreachable" | "busy" | "timeout";
 
@@ -57,16 +58,38 @@ export class ArchiveError extends Error {
 
 type Raw = Record<string, any>;
 const bare = (id: string) => id.replace(/^t\d_/, "");
-/** The ID lookups take at most 500 IDs per request. */
+/** Arctic Shift accepts 500 IDs. PullPush returns at most one page of 100. */
 const ID_BATCH = 500;
+export const PULLPUSH_LIMIT = 100;
 
-async function get(
+/** Only the thread path goes to Wayback, never a comment, query or fragment. */
+export function waybackUrl(id: string, permalink?: string): string {
+  const post = bare(id);
+  const match = permalink?.match(
+    /^(?:https?:\/\/(?:(?:www|old)\.)?reddit\.com)?(\/(?:r\/\w+\/)?comments\/([a-z0-9]+)\/(?:[\w-]+\/?)?)/i,
+  );
+  const thread = match && match[2] === post ? match[1] : `/comments/${encodeURIComponent(post)}/`;
+  return "https://web.archive.org/web/*/https://www.reddit.com" + thread;
+}
+
+function pullPush(kind: "submission" | "comment", params: Record<string, string | number>) {
+  return request(new URL(`https://api.pullpush.io/reddit/search/${kind}/`), params, false);
+}
+
+function get(
   path: string,
   params: Record<string, string | number>,
   /** Tell a rate limit and a slow query apart from other failures. */
   detailed = false,
 ): Promise<Raw[]> {
-  const url = new URL(ARCHIVE + path);
+  return request(new URL(ARCHIVE + path), params, detailed);
+}
+
+async function request(
+  url: URL,
+  params: Record<string, string | number>,
+  detailed: boolean,
+): Promise<Raw[]> {
   for (const [key, value] of Object.entries(params))
     url.searchParams.set(key, String(value));
   let response: Response;
@@ -74,6 +97,7 @@ async function get(
     response = await fetch(url, {
       credentials: "omit",
       referrerPolicy: "no-referrer",
+      redirect: "error",
       signal: AbortSignal.timeout(20000),
     });
   } catch {
@@ -92,14 +116,14 @@ async function get(
   return body.data;
 }
 
-/**
- * False when the author deleted it later (their choice, so it stays deleted)
- * or the archive only ever saw Reddit's placeholder.
- */
+/** A moderator placeholder may have a backup. An author deletion stays deleted. */
+const deletedByAuthor = (raw: Raw, text: unknown) =>
+  raw?._meta?.removal_type === "deleted" ||
+  raw?.removed_by_category === "deleted" ||
+  raw?.removed_by_category === "author" ||
+  text === "[deleted]";
 const usable = (raw: Raw, text: unknown) =>
-  raw?._meta?.removal_type !== "deleted" &&
-  text !== "[removed]" &&
-  text !== "[deleted]";
+  !deletedByAuthor(raw, text) && text !== "[removed]";
 
 /** Archived comments, with the ones their authors deleted blanked again. */
 const scrub = (children: Raw[]): Raw[] =>
@@ -130,9 +154,16 @@ const scrub = (children: Raw[]): Raw[] =>
   });
 
 /** The post as the archive captured it. */
-export async function archivedPost(id: string): Promise<PostDetail> {
-  const [raw] = await get("/posts/ids", { ids: bare(id) });
-  if (!raw || !usable(raw, raw.selftext)) throw new ArchiveError("missing");
+export async function archivedPost(id: string, lookup?: Lookup): Promise<PostDetail> {
+  const ids = bare(id);
+  const key = "t3_" + ids;
+  if (lookup?.deleted.has(key)) throw new ArchiveError("missing");
+  const posts = lookup?.source === "PullPush"
+    ? await pullPush("submission", { ids })
+    : await get("/posts/ids", { ids });
+  const raw = posts.find((p) => p?.id === ids && (!p.name || p.name === key));
+  if (raw && deletedByAuthor(raw, raw.selftext)) lookup?.deleted.add(key);
+  if (!raw || !usable(raw, raw.selftext) || !raw.title) throw new ArchiveError("missing");
   const captured = Number(raw.retrieved_on ?? raw.retrieved_utc) * 1000;
   return {
     ...normalizePost(raw),
@@ -143,12 +174,23 @@ export async function archivedPost(id: string): Promise<PostDetail> {
 /** Archived copies of these comments, by fullname; absent ones are missing. */
 export async function archivedComments(
   ids: string[],
+  lookup?: Lookup,
 ): Promise<Map<string, CommentNode>> {
   const found = new Map<string, CommentNode>();
-  for (let start = 0; start < ids.length; start += ID_BATCH) {
-    const batch = ids.slice(start, start + ID_BATCH).map(bare).join(",");
-    const raw = await get("/comments/ids", { ids: batch });
-    const usableOnes = raw.filter((c) => usable(c, c?.body));
+  const backup = lookup?.source === "PullPush";
+  const size = backup ? PULLPUSH_LIMIT : ID_BATCH;
+  const wanted = ids.filter((id) => !lookup?.deleted.has(id));
+  for (let start = 0; start < wanted.length; start += size) {
+    const batch = wanted.slice(start, start + size).map(bare);
+    const params = { ids: batch.join(",") };
+    const raw = backup
+      ? await pullPush("comment", { ...params, size: batch.length })
+      : await get("/comments/ids", params);
+    const usableOnes = raw.filter((c) => {
+      if (!batch.includes(c?.id) || (c.name && c.name !== "t1_" + c.id)) return false;
+      if (deletedByAuthor(c, c.body)) lookup?.deleted.add("t1_" + c.id);
+      return typeof c.body === "string" && c.body.trim() && usable(c, c.body);
+    });
     for (const node of normalizeComments(
       usableOnes.map((data) => ({ kind: "t1", data: { ...data, replies: "" } })),
     ).comments)
@@ -164,14 +206,39 @@ export async function archivedComments(
 export async function archivedThread(
   id: string,
   limit: number,
+  lookup?: Lookup,
 ): Promise<PostResponse> {
-  const post = await archivedPost(id);
+  const post = await archivedPost(id, lookup);
+  if (lookup?.source === "PullPush") return pullPushThread(post);
   const children = await get("/comments/tree", {
     link_id: "t3_" + bare(id),
     limit,
   });
   const tree = normalizeComments(scrub(children));
   return { post, comments: tree.comments, moreComments: tree.more };
+}
+
+/** PullPush returns one flat page. Keep orphan replies visible and never
+ * send its partial tree to Arctic Shift for pagination. */
+async function pullPushThread(post: PostDetail): Promise<PostResponse> {
+  let raw: Raw[];
+  try {
+    raw = await pullPush("comment", { link_id: post.id, size: PULLPUSH_LIMIT });
+  } catch {
+    return { post, comments: [], moreComments: false, notice: "Couldn't load comments from PullPush." };
+  }
+  const rows = raw.slice(0, PULLPUSH_LIMIT)
+    .filter((c) => c?.link_id === post.id && typeof c.id === "string" && /^[a-z0-9]+$/.test(c.id))
+    .map((c) => ({ kind: "t1", data: { ...c, name: "t1_" + c.id, replies: "" } }));
+  const nodes = normalizeComments(scrub(rows)).comments;
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const comments: CommentNode[] = [];
+  for (const node of byId.values()) {
+    const parent = byId.get(node.parentId);
+    if (parent) parent.replies.push(node);
+    else comments.push(node);
+  }
+  return { post, comments, moreComments: false };
 }
 
 /** A comment's replies from the archive (its "Load more replies"). */

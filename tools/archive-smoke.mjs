@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { resolve } from "node:path";
 
-// Restoring removed threads from the archive (Arctic Shift), against fixture
+// Restoring removed threads from Arctic Shift and the backups, against fixture
 // Reddit and fixture archive answers: nothing reaches the archive until the
 // button is pressed, and then only the IDs, without cookies or referrer.
 const { chromium } = await import(
@@ -122,6 +122,33 @@ await context.route(/^https:\/\/arctic-shift\.photon-reddit\.com\//, (route) => 
   return route.fulfill({ status: 404, body: "" });
 });
 
+const backups = [];
+let failBackup = true;
+await context.route("https://api.pullpush.io/**", (route) => {
+  const request = route.request();
+  const url = new URL(request.url());
+  backups.push({ path: url.pathname, params: Object.fromEntries(url.searchParams), headers: request.headers() });
+  if (failBackup) {
+    failBackup = false;
+    return route.abort("failed");
+  }
+  const data = url.searchParams.has("link_id")
+    ? [t1("child", "Backup reply", { link_id: "t3_miss1", parent_id: "t3_miss1" }).data]
+    : url.searchParams.get("ids") === "cd"
+      ? [t1("cd", "Only on PullPush").data]
+      : [{ ...missing, selftext: "Backup post" }];
+  return route.fulfill({
+    contentType: "application/json",
+    headers: { "Access-Control-Allow-Origin": "*" },
+    body: JSON.stringify({ data }),
+  });
+});
+const wayback = [];
+await context.route("https://web.archive.org/**", (route) => {
+  wayback.push(route.request().url());
+  return route.fulfill({ contentType: "text/html", body: "Wayback calendar" });
+});
+
 const page = await context.newPage();
 page.on("pageerror", (err) => errors.push(err.message));
 async function reader() {
@@ -180,6 +207,20 @@ try {
   await bar.getByRole("button", { name: "Show archive copy" }).click();
   await detail.locator(".post-title", { hasText: "Original title" }).waitFor();
   assert.equal(archive.length, 2);
+  assert.deepEqual(backups, []);
+  assert.deepEqual(wayback, []);
+  await detail.getByRole("button", { name: "Try PullPush" }).click();
+  await bar.getByText("Couldn't reach PullPush.").waitFor();
+  await restored.getByText("Restored comment text").waitFor();
+  await detail.getByRole("button", { name: "Wayback Machine" }).waitFor();
+  await bar.getByRole("button", { name: "Retry PullPush" }).click();
+  await detail.getByText("Only on PullPush").waitFor();
+  await restored.getByText("Restored comment text").waitFor();
+  await bar.getByText("Restored from archive · 2 of 2 comments · 1 from PullPush").waitFor();
+  assert.deepEqual(backups.map((r) => [r.path, r.params.ids]), [
+    ["/reddit/search/comment/", "cd"], ["/reddit/search/comment/", "cd"],
+  ]);
+  assert.equal(await detail.getByRole("button", { name: "Try PullPush" }).count(), 0);
 
   // A thread Reddit refuses: offered, the archive is down, then the retry works.
   archive.length = 0;
@@ -190,6 +231,8 @@ try {
   assert.deepEqual(archive, []);
   await panel.getByRole("button", { name: "Restore from archive" }).click();
   await panel.getByText("Couldn't reach the archive. Check your connection and try again.").waitFor();
+  await panel.getByRole("button", { name: "Try PullPush" }).waitFor();
+  await panel.getByRole("button", { name: "Wayback Machine" }).waitFor();
   await panel.getByRole("button", { name: "Retry archive" }).click();
   await detail.getByText("Archived copy. Reddit no longer shows this thread, so voting and replying are off.").waitFor();
   await detail.getByText("The archived body").waitFor();
@@ -223,10 +266,30 @@ try {
   await none.getByText("The archive has no copy of this thread.").waitFor();
   await none.getByRole("button", { name: "Open on Reddit" }).waitFor();
   await none.getByRole("button", { name: "Retry Reddit" }).waitFor();
+  assert.deepEqual(wayback, []);
+  const tab = context.waitForEvent("page");
+  await none.getByRole("button", { name: "Wayback Machine" }).click();
+  const calendar = await tab;
+  await calendar.getByText("Wayback calendar").waitFor();
+  assert.deepEqual(wayback, ["https://web.archive.org/web/*/https://www.reddit.com/r/test/comments/miss1/missing/"]);
+  await calendar.close();
+  await none.getByRole("button", { name: "Try PullPush" }).click();
+  await detail.getByText("Backup post", { exact: true }).waitFor();
+  await detail.getByText("Backup reply").waitFor();
+  await detail.getByText(/PullPush copy/).waitFor();
+  assert.equal(await detail.locator(".comment .vote-btn").count(), 0);
+  assert.deepEqual(backups.slice(2).map((r) => [r.path, r.params.ids ?? r.params.link_id]), [
+    ["/reddit/search/submission/", "miss1"],
+    ["/reddit/search/comment/", "t3_miss1"],
+  ]);
+  for (const { headers } of backups) {
+    assert.equal(headers.cookie, undefined);
+    assert.equal(headers.referer, undefined);
+  }
 
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: removed post and comments restored only on request (IDs only, no cookies or referrer), author deletions left alone, missing comments marked, Show removed toggle; refused thread rebuilt read-only from the archive (retry after unreachable, local sorts, archive replies); not-in-archive message.",
+    "PASS: opt-in Arctic Shift and PullPush recovery, missing IDs only, no credentials or referrer, author deletions skipped, retries and partial results preserved, read-only threads, local sorting and replies, external Wayback calendar.",
   );
 } catch (error) {
   await page.screenshot({ path: resolve(out, "archive-smoke-failure.png"), fullPage: true }).catch(() => {});
