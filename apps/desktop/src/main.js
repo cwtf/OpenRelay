@@ -478,6 +478,25 @@ ipcMain.handle("openrelay:cloud-post", async (event, url, form) => {
   return { status: response.status, body: await response.text() };
 });
 
+// Only a dated Reddit thread replay, without Electron cookies or redirects.
+ipcMain.handle("openrelay:wayback", async (event, value) => {
+  readerFrame(event);
+  if (typeof value !== "string" ||
+      !/^https:\/\/web\.archive\.org\/web\/\d{14}\/https?:\/\/(?:(?:www|old)\.)?reddit\.com\/(?:r\/\w+\/)?comments\/[a-z0-9]+(?:\/[\w-]+)?\/?$/i.test(value))
+    throw new Error("Invalid Wayback replay");
+  const response = await fetch(value, { redirect: "error", signal: AbortSignal.timeout(20000) });
+  if (!response.ok || !response.headers.get("content-type")?.startsWith("text/html"))
+    throw new Error("Wayback replay unavailable");
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > 8 * 1024 * 1024) throw new Error("Replay too large");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+});
+
 // Only JSON model requests from the reader. Node fetch has no Electron session cookies.
 ipcMain.handle("openrelay:ai-post", async (event, value, key, body) => {
   readerFrame(event);

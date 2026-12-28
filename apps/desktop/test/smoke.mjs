@@ -431,11 +431,17 @@ try {
   // Exercise the native AI channel without making a provider request.
   await electronApp.evaluate(() => {
     globalThis.savedFetch = globalThis.fetch;
-    globalThis.fetch = async (url, options) => new Response(JSON.stringify({
-      url: url.href, auth: options.headers.Authorization, redirect: options.redirect,
-    }));
+    globalThis.fetch = async (url, options) => typeof url === "string"
+      ? new Response(options.redirect, { headers: { "Content-Type": "text/html" } })
+      : new Response(JSON.stringify({
+          url: url.href, auth: options.headers.Authorization, redirect: options.redirect,
+        }));
   });
   try {
+    const replay = "https://web.archive.org/web/20240203123456/https://www.reddit.com/r/test/comments/abc123/example/";
+    assert.equal(await app.evaluate(url => openRelayReaderHost.fetchWayback(url), replay), "error");
+    await assert.rejects(app.evaluate(url => openRelayReaderHost.fetchWayback(url),
+      replay.replace("www.reddit.com", "other.example")), /Invalid Wayback replay/);
     const result = await app.evaluate(async () => {
       const { postAI, cloud, storage } = openRelayReaderHost;
       await cloud.secrets.set("ai", "fixture-key");

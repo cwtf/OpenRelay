@@ -11,6 +11,7 @@ const CONTENT_WORLD = 1001;
 if (location.origin === READER_ORIGIN) {
   contextBridge.exposeInMainWorld("openRelayReaderHost", {
     name: "electron",
+    fetchWayback: (url) => ipcRenderer.invoke("openrelay:wayback", url),
     postAI: (url, key, body) => ipcRenderer.invoke("openrelay:ai-post", url, key, body),
     // Other sites' links open in the main process's link viewer, unless the
     // reader's `linksInApp` pref is off.

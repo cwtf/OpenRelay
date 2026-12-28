@@ -5,6 +5,22 @@ import type { ReaderHost } from "./types.ts";
 
 const g = globalThis as any;
 
+test("Wayback requests only the replay host, on demand, and respects refusal", async () => {
+  const requests: unknown[] = [];
+  g.chrome = { permissions: { request: async (args: unknown) => {
+    requests.push(args);
+    return false;
+  } } };
+  try {
+    const host = readerHost();
+    assert.deepEqual(requests, []);
+    assert.equal(await host.allowWayback!(), false);
+    assert.deepEqual(requests, [{ origins: ["https://web.archive.org/*"] }]);
+  } finally {
+    delete g.chrome;
+  }
+});
+
 test("a wrapper app's injected host replaces the extension's", () => {
   const injected: ReaderHost = {
     name: "android",

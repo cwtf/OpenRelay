@@ -4268,6 +4268,16 @@ button.appbar-title {
   color: var(--text-2);
 }
 
+.wayback-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.archive-captured .badge.archive {
+  margin-right: 6px;
+}
+
+.archive-captured .badge.archive,
 .comment-head .badge.archive {
   background: color-mix(in srgb, var(--warn) 18%, transparent);
   color: var(--warn);

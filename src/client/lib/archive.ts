@@ -15,6 +15,7 @@ import {
 } from "../../providers/reddit/reddit.ts";
 import { matchesText, webSearchText, type CommentQuery } from "../../providers/commentQuery.ts";
 import { itemId, itemText } from "../../providers/profileSearch.ts";
+import { allComments } from "./replies.ts";
 
 /**
  * Arctic Shift handles restoration and profile search. A separate tap asks
@@ -63,13 +64,17 @@ const ID_BATCH = 500;
 export const PULLPUSH_LIMIT = 100;
 
 /** Only the thread path goes to Wayback, never a comment, query or fragment. */
-export function waybackUrl(id: string, permalink?: string): string {
+export function waybackThreadUrl(id: string, permalink?: string): string {
   const post = bare(id);
   const match = permalink?.match(
     /^(?:https?:\/\/(?:(?:www|old)\.)?reddit\.com)?(\/(?:r\/\w+\/)?comments\/([a-z0-9]+)\/(?:[\w-]+\/?)?)/i,
   );
   const thread = match && match[2] === post ? match[1] : `/comments/${encodeURIComponent(post)}/`;
-  return "https://web.archive.org/web/*/https://www.reddit.com" + thread;
+  return "https://www.reddit.com" + thread;
+}
+
+export function waybackUrl(id: string, permalink?: string): string {
+  return "https://web.archive.org/web/*/" + waybackThreadUrl(id, permalink);
 }
 
 function pullPush(kind: "submission" | "comment", params: Record<string, string | number>) {
@@ -231,14 +236,28 @@ async function pullPushThread(post: PostDetail): Promise<PostResponse> {
     .filter((c) => c?.link_id === post.id && typeof c.id === "string" && /^[a-z0-9]+$/.test(c.id))
     .map((c) => ({ kind: "t1", data: { ...c, name: "t1_" + c.id, replies: "" } }));
   const nodes = normalizeComments(scrub(rows)).comments;
-  const byId = new Map(nodes.map((node) => [node.id, node]));
+  return { post, comments: threadTree(new Map(nodes.map((node) => [node.id, node]))), moreComments: false };
+}
+
+function threadTree(byId: Map<string, CommentNode>): CommentNode[] {
   const comments: CommentNode[] = [];
   for (const node of byId.values()) {
     const parent = byId.get(node.parentId);
     if (parent) parent.replies.push(node);
     else comments.push(node);
   }
-  return { post, comments, moreComments: false };
+  return comments;
+}
+
+/** Keep existing text and author deletions. An orphan can rejoin its parent in another capture. */
+export function addWaybackComments(current: CommentNode[], extra: CommentNode[]): CommentNode[] {
+  const byId = new Map<string, CommentNode>();
+  for (const { node } of allComments([...current, ...extra])) {
+    const previous = byId.get(node.id);
+    if (!previous || (previous.removed === "mods" && node.waybackAt))
+      byId.set(node.id, { ...node, replies: [] });
+  }
+  return threadTree(byId);
 }
 
 /** A comment's replies from the archive (its "Load more replies"). */
@@ -292,6 +311,7 @@ export function withArchived(
       isSubmitter: copy.isSubmitter,
       ...(copy.media ? { media: copy.media } : {}),
       archive: "restored",
+      ...(copy.waybackAt ? { waybackAt: copy.waybackAt } : {}),
       replies,
     };
   });
@@ -310,6 +330,7 @@ export function withArchivedPost(post: PostDetail, copy: PostDetail): PostDetail
     ...(copy.thumb ? { thumb: copy.thumb } : {}),
     ...(copy.flair ? { flair: copy.flair } : {}),
     ...(copy.capturedAt ? { capturedAt: copy.capturedAt } : {}),
+    ...(copy.waybackAt ? { waybackAt: copy.waybackAt } : {}),
   };
 }
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 // Restoring removed threads from Arctic Shift and the backups, against fixture
@@ -11,13 +11,19 @@ const { chromium } = await import(
 const out = resolve("test-results");
 await mkdir(out, { recursive: true });
 const profile = await mkdtemp(resolve(out, "archive-profile-"));
+// Headless Chrome cannot accept the optional replay-host prompt.
+const ext = await mkdtemp(resolve(out, "archive-dist-"));
+await cp(resolve("dist"), ext, { recursive: true });
+const manifest = JSON.parse(await readFile(resolve(ext, "manifest.json"), "utf8"));
+manifest.host_permissions = ["https://web.archive.org/*"];
+await writeFile(resolve(ext, "manifest.json"), JSON.stringify(manifest));
 const context = await chromium.launchPersistentContext(profile, {
   channel: "chromium",
   headless: true,
   executablePath: process.env.CHROMIUM_PATH || undefined,
   args: [
-    `--disable-extensions-except=${resolve("dist")}`,
-    `--load-extension=${resolve("dist")}`,
+    `--disable-extensions-except=${ext}`,
+    `--load-extension=${ext}`,
   ],
   viewport: { width: 1280, height: 900 },
 });
@@ -84,11 +90,13 @@ await context.route(/^https:\/\/(www|old)\.reddit\.com\//, (route) => {
 });
 
 const archive = [];
+let arcticOffline = false;
 let goneTries = 0;
 await context.route(/^https:\/\/arctic-shift\.photon-reddit\.com\//, (route) => {
   const request = route.request();
   const url = new URL(request.url());
   archive.push({ path: url.pathname, params: Object.fromEntries(url.searchParams), headers: request.headers() });
+  if (arcticOffline) return route.abort("failed");
   const answer = (data) =>
     route.fulfill({
       contentType: "application/json",
@@ -144,9 +152,50 @@ await context.route("https://api.pullpush.io/**", (route) => {
   });
 });
 const wayback = [];
+const lookups = [];
+const leaks = [];
+await context.route("https://trap.invalid/**", (route) => {
+  leaks.push(route.request().url());
+  return route.abort();
+});
+await context.route("https://archive.org/wayback/available**", (route) => {
+  const url = new URL(route.request().url());
+  const thread = url.searchParams.get("url");
+  lookups.push(thread);
+  const timestamp = url.searchParams.has("timestamp") ? "20231115011515" : "20240102123456";
+  const target = lookups.length === 1 ? "https://trap.invalid/" : thread;
+  return route.fulfill({
+    headers: { "Access-Control-Allow-Origin": "*" },
+    json: { archived_snapshots: { closest: {
+      available: true, status: "200", timestamp, url: `http://web.archive.org/web/${timestamp}/${target}`,
+    } } },
+  });
+});
 await context.route("https://web.archive.org/**", (route) => {
-  wayback.push(route.request().url());
-  return route.fulfill({ contentType: "text/html", body: "Wayback calendar" });
+  const url = route.request().url();
+  wayback.push(url);
+  if (url.includes("/web/*/")) return route.fulfill({ contentType: "text/html", body: "Wayback calendar" });
+  const headers = route.request().headers();
+  assert.equal(headers.cookie, undefined);
+  assert.equal(headers.referer, undefined);
+  const post = '<shreddit-post id="t3_rem1" author="op" post-title="Captured title" post-type="text"><div slot="text-body"><p>Restored Wayback post</p></div></shreddit-post>';
+  const html = url.includes("/rem1/") ? post + (url.includes("20240102") ? "" : `
+    <template><shreddit-comment thingid="t1_cd" postid="t3_rem1" author="archivist">
+      <div slot="comment"><p>Captured comment</p><img src="https://trap.invalid/img">
+        <script>fetch("https://trap.invalid/script")</script>![tracker](https://trap.invalid/pixel.png)
+      </div></shreddit-comment></template>
+    <shreddit-comment thingid="t1_cc" author="private"><p slot="comment">Do not restore</p></shreddit-comment>
+    <iframe src="https://trap.invalid/frame"></iframe>`) : `
+    <div class="thing link self" data-fullname="t3_miss1" data-author="user">
+      <a class="title">Old snapshot title</a><div class="usertext-body"><div class="md">Old post text</div></div>
+    </div>
+    <div class="thing comment" data-fullname="t1_old">
+      <div class="entry"><p class="tagline"><a class="author">writer</a></p><div class="usertext-body"><div class="md">Old comment</div></div></div>
+      <div class="thing comment" data-fullname="t1_kid" data-author="other">
+        <div class="entry"><div class="usertext-body"><div class="md">Old reply</div></div></div>
+      </div>
+    </div>`;
+  return route.fulfill({ contentType: "text/html", body: html });
 });
 
 const page = await context.newPage();
@@ -212,7 +261,7 @@ try {
   await detail.getByRole("button", { name: "Try PullPush" }).click();
   await bar.getByText("Couldn't reach PullPush.").waitFor();
   await restored.getByText("Restored comment text").waitFor();
-  await detail.getByRole("button", { name: "Wayback Machine" }).waitFor();
+  await detail.getByRole("button", { name: "Try Wayback" }).waitFor();
   await bar.getByRole("button", { name: "Retry PullPush" }).click();
   await detail.getByText("Only on PullPush").waitFor();
   await restored.getByText("Restored comment text").waitFor();
@@ -232,7 +281,7 @@ try {
   await panel.getByRole("button", { name: "Restore from archive" }).click();
   await panel.getByText("Couldn't reach the archive. Check your connection and try again.").waitFor();
   await panel.getByRole("button", { name: "Try PullPush" }).waitFor();
-  await panel.getByRole("button", { name: "Wayback Machine" }).waitFor();
+  await panel.getByRole("button", { name: "Try Wayback" }).waitFor();
   await panel.getByRole("button", { name: "Retry archive" }).click();
   await detail.getByText("Archived copy. Reddit no longer shows this thread, so voting and replying are off.").waitFor();
   await detail.getByText("The archived body").waitFor();
@@ -266,9 +315,12 @@ try {
   await none.getByText("The archive has no copy of this thread.").waitFor();
   await none.getByRole("button", { name: "Open on Reddit" }).waitFor();
   await none.getByRole("button", { name: "Retry Reddit" }).waitFor();
+  assert.deepEqual(lookups, []);
+  await none.getByRole("button", { name: "Try Wayback" }).click();
+  await none.getByText("Wayback has no readable copy of this thread.").waitFor();
   assert.deepEqual(wayback, []);
   const tab = context.waitForEvent("page");
-  await none.getByRole("button", { name: "Wayback Machine" }).click();
+  await none.getByRole("button", { name: "Open Wayback calendar" }).click();
   const calendar = await tab;
   await calendar.getByText("Wayback calendar").waitFor();
   assert.deepEqual(wayback, ["https://web.archive.org/web/*/https://www.reddit.com/r/test/comments/miss1/missing/"]);
@@ -286,10 +338,43 @@ try {
     assert.equal(headers.cookie, undefined);
     assert.equal(headers.referer, undefined);
   }
+  await detail.getByRole("button", { name: "Try Wayback" }).click();
+  await detail.getByText("Old reply").waitFor();
+  await detail.getByText("Backup reply").waitFor();
+  await detail.getByText("Backup post", { exact: true }).waitFor();
+  assert.equal(await detail.getByText("Old post text").count(), 0);
 
+  // Restore individual removals, trying an earlier capture for a missing comment.
+  arcticOffline = true;
+  await app.getByRole("button", { name: removed.title, exact: true }).click();
+  await bar.getByRole("button", { name: "Restore from archive" }).click();
+  await detail.getByRole("button", { name: "Try Wayback" }).click();
+  await detail.getByText("Restored Wayback post").waitFor();
+  await detail.locator('.comment[data-cid="t1_cd"] .wayback-text').getByText(/Captured comment/).waitFor();
+  await detail.locator('.comment[data-cid="t1_cd"] .badge').getByText("WAYBACK").waitFor();
+  assert.equal(await detail.getByText("Do not restore").count(), 0);
+  assert.equal(await detail.locator(".wayback-text img, .wayback-text iframe").count(), 0);
+  await bar.getByRole("button", { name: "Show removed" }).click();
+  await detail.locator(".post-title", { hasText: removed.title }).waitFor();
+  await bar.getByRole("button", { name: "Show archive copy" }).click();
+  await detail.getByText("Restored Wayback post").waitFor();
+  assert.equal(lookups.length, 4);
+  assert.deepEqual(lookups.slice(2), Array(2).fill("https://www.reddit.com/r/test/comments/rem1/removed/"));
+
+  await app.getByRole("button", { name: missing.title, exact: true }).click();
+  await none.getByRole("button", { name: "Restore from archive" }).click();
+  await none.getByRole("button", { name: "Try Wayback" }).click();
+  await detail.getByText("Old post text").waitFor();
+  await detail.getByText("Old comment", { exact: true }).waitFor();
+  await detail.getByText("writer", { exact: true }).waitFor();
+  await detail.getByText("Old reply").waitFor();
+  await detail.getByText(/Wayback snapshot · text only/).waitFor();
+  assert.equal(await detail.locator(".comment .vote-btn").count(), 0);
+  assert.equal(await detail.getByRole("button", { name: "Reply to post" }).count(), 0);
+  assert.deepEqual(leaks, []);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: opt-in Arctic Shift and PullPush recovery, missing IDs only, no credentials or referrer, author deletions skipped, retries and partial results preserved, read-only threads, local sorting and replies, external Wayback calendar.",
+    "PASS: Arctic Shift and PullPush recovery, Wayback text in live and read-only threads, earlier capture, inert HTML, deleted content skipped, external calendar fallback.",
   );
 } catch (error) {
   await page.screenshot({ path: resolve(out, "archive-smoke-failure.png"), fullPage: true }).catch(() => {});

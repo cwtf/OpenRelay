@@ -147,6 +147,8 @@ export type PostDetail = PostSummary & {
   body?: string;
   /** When the archive captured it, on a copy restored from the archive. */
   capturedAt?: number;
+  /** Plain text from an inert Wayback capture, never rendered as Markdown. */
+  waybackAt?: number;
 };
 
 export type CommentNode = {
@@ -179,6 +181,7 @@ export type CommentNode = {
   /** "restored": the body and author come from the archive; "missing": the
    *  archive has no copy. */
   archive?: "restored" | "missing";
+  waybackAt?: number;
 };
 
 /** A comment shown outside its thread (profiles, moderator queues). */

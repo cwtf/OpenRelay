@@ -14,6 +14,7 @@ import {
   type CommentSort,
   type InlineMedia,
   type PostDetail,
+  type PostResponse,
   type PostSummary,
 } from "../../shared/api";
 import { pageUrl } from "../../extension/bridge";
@@ -44,6 +45,7 @@ import {
   ARCHIVE_SORTS,
   PULLPUSH_LIMIT,
   ArchiveError,
+  addWaybackComments,
   archivedComments,
   archivedPost,
   archivedReplies,
@@ -56,6 +58,7 @@ import {
   withArchivedPost,
   type ArchiveFailure,
 } from "../lib/archive";
+import { waybackThread } from "../lib/wayback";
 import {
   animateLayout,
   fadeOutRows,
@@ -240,7 +243,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
     wantsThumb(p) &&
     p.media.kind !== "poll";
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const [post, setPost] = useState<PostDetail | PostSummary | null>(
+  const [post, setPost] = useState<PostDetail | null>(
     seed ?? null,
   );
   const [bodyLoaded, setBodyLoaded] = useState(false);
@@ -275,6 +278,8 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
   const [thread, setThread] = useState(focus ?? null);
   const focused = useRef(false);
   const [restore, setRestore] = useState<Restore>(NO_RESTORE);
+  const [waybackNote, setWaybackNote] = useState("");
+  const [readingWayback, setReadingWayback] = useState(false);
   // Reddit refused the thread and it was rebuilt from the archive: read-only,
   // sorted here, and "more" loads from the archive. The ref stops the sort
   // effect from going back to Reddit.
@@ -364,27 +369,32 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
     void load(sort, 40, false);
   }, [load, sort]);
 
+  const showArchivedThread = (page: PostResponse, limit: number) => {
+    requestId.current++; // Drop any Reddit request still on its way.
+    archiveOnlyRef.current = true;
+    setArchiveOnly(true);
+    setArchiveLimit(limit);
+    if (!ARCHIVE_SORTS.includes(sort)) setSort("top");
+    setPost(page.post);
+    setBodyLoaded(true);
+    captureLayout();
+    setTree(page.comments);
+    setMoreRoot(page.moreComments);
+    setNotice(page.notice ?? "");
+    setStatus("idle");
+    setRestore((current) => ({ ...current, status: "done" }));
+  };
+
   /** Rebuilds the thread from the archive, for a post Reddit refuses. */
   const restoreThread = async (nextLimit: number, source: ArchiveSource = ARCHIVE_NAME) => {
     const deleted = new Set(restore.deleted);
     const first = !archiveOnlyRef.current;
+    setWaybackNote("");
     if (first) setRestore((current) => ({ ...current, source, status: "loading" }));
     else setStatus("more");
     try {
       const page = await archivedThread(postId, nextLimit, { source, deleted });
-      requestId.current++; // Drop any Reddit request still on its way.
-      archiveOnlyRef.current = true;
-      setArchiveOnly(true);
-      setArchiveLimit(nextLimit);
-      if (!ARCHIVE_SORTS.includes(sort)) setSort("top");
-      setPost(page.post);
-      setBodyLoaded(true);
-      captureLayout();
-      setTree(page.comments);
-      setMoreRoot(page.moreComments);
-      setNotice(page.notice ?? "");
-      setStatus("idle");
-      setRestore((current) => ({ ...current, status: "done" }));
+      showArchivedThread(page, nextLimit);
     } catch (err) {
       if (first)
         setRestore((current) => ({
@@ -402,6 +412,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
   /** Fills in the removed post and comments Reddit still shows. */
   const restoreRemoved = async (wantPost: boolean, ids: string[], source: ArchiveSource) => {
     if (!post) return;
+    setWaybackNote("");
     const lookup = { source, deleted: new Set(restore.deleted) };
     setRestore((current) => ({ ...current, source, status: "loading" }));
     // Keep the post if comments fail, and vice versa.
@@ -1191,30 +1202,95 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
   const capturedAt = shown?.capturedAt;
   const captured = capturedAt ? (
     <p className="archive-captured">
+      {shown?.waybackAt ? <span className="badge archive">WAYBACK</span> : null}
       {archiveOnly
         ? `Captured ${fullDate(capturedAt)} · score and counts as of then`
         : `Archived copy · captured ${fullDate(capturedAt)}`}
     </p>
   ) : null;
 
-  const waybackButton = (
+  const threadLink = post?.permalink ?? pageUrl.href;
+  const restoreWayback = async (wantPost = false, ids: string[] = []) => {
+    setReadingWayback(true);
+    setWaybackNote("");
+    try {
+      const wanted = bodyLoaded && !archiveOnly
+        ? new Set(wantPost ? [postId, ...ids] : ids)
+        : undefined;
+      const page = await waybackThread(postId, threadLink, post?.createdAt, restore.deleted, wanted);
+      if (!wanted) {
+        if (archiveOnly && tree) {
+          const merged = addWaybackComments(tree, page.comments);
+          const fromWayback = (nodes: CommentNode[]) => allComments(nodes).filter(({ node }) => node.waybackAt).length;
+          const added = fromWayback(merged) - fromWayback(tree);
+          if (added) {
+            captureLayout();
+            setTree(merged);
+            setNotice("");
+          }
+          setWaybackNote(added ? `${plural(added, "comment")} from Wayback.` : "No additional comments in this snapshot.");
+        } else {
+          showArchivedThread(page, ARCHIVE_LIMIT);
+        }
+        return;
+      }
+      const copy = wantPost && !page.post.removed && page.post.body ? page.post : undefined;
+      const comments = new Map(restore.comments);
+      for (const { node } of allComments(page.comments)) {
+        if (node.waybackAt && wanted.has(node.id)) comments.set(node.id, node);
+      }
+      if (!copy && comments.size === restore.comments.size) {
+        setWaybackNote("Wayback didn't capture the missing text.");
+        return;
+      }
+      captureLayout();
+      setRestore({
+        ...restore,
+        status: "done",
+        post: copy ?? restore.post,
+        postTried: wantPost || restore.postTried,
+        comments,
+        tried: new Set([...restore.tried, ...ids]),
+        show: true,
+      });
+      setWaybackNote("Showing the text Wayback captured.");
+    } catch (error) {
+      setWaybackNote(error instanceof Error ? error.message : "Couldn't load Wayback.");
+    } finally {
+      setReadingWayback(false);
+    }
+  };
+  const calendarButton = (
     <button
       type="button"
       className="btn is-text"
-      onClick={() => openUrl(waybackUrl(postId, post?.permalink ?? pageUrl.href))}
+      onClick={() => openUrl(waybackUrl(postId, threadLink))}
     >
-      <Icon name="external" /> Wayback Machine
+      <Icon name="external" /> Open Wayback calendar
     </button>
   );
-  const backups = (tryPullPush: () => void) => (
-    <div className="archive-backups">
-      {restore.source !== "PullPush" ? (
-        <button type="button" className="btn is-text" title="Send missing IDs to PullPush" onClick={tryPullPush}>
-          Try PullPush
-        </button>
+  const backups = (tryPullPush?: () => void, wantPost = false, ids: string[] = []) => (
+    <>
+      <div className="archive-backups">
+        {tryPullPush && restore.source !== "PullPush" ? (
+          <button type="button" className="btn is-text" disabled={readingWayback} onClick={tryPullPush}>
+            Try PullPush
+          </button>
+        ) : null}
+        {!post?.waybackAt ? (
+          <button type="button" className="btn is-text" disabled={readingWayback}
+            onClick={() => void restoreWayback(wantPost, ids)}>
+            {readingWayback ? "Reading Wayback…" : waybackNote ? "Retry Wayback" : "Try Wayback"}
+          </button>
+        ) : null}
+        {post?.waybackAt || waybackNote ? calendarButton : null}
+      </div>
+      {!post?.waybackAt ? (
+        <p className="archive-note" role="status">
+          {waybackNote || "Wayback receives the Reddit thread URL. Only captured text is shown."}
+        </p>
       ) : null}
-      {waybackButton}
-    </div>
+    </>
   );
 
   /** The bar on a removed post, or above removed comments, that restores
@@ -1227,7 +1303,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
         }`
       : `${removedCount} removed by the moderators`;
     const button = (label: string, onClick: () => void) => (
-      <button type="button" className="btn is-text" onClick={onClick}>
+      <button type="button" className="btn is-text" disabled={readingWayback} onClick={onClick}>
         {label}
       </button>
     );
@@ -1315,7 +1391,8 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
           <p className="archive-note">
             {restore.source === "PullPush" ? "PullPush receives only the missing IDs." : ARCHIVE_NOTE}
           </p>
-        ) : restore.show && (missingPost || missingIds.length) ? backups(tryPullPush) : null}
+        ) : restore.show && (missingPost || missingIds.length)
+          ? backups(tryPullPush, missingPost, missingIds) : null}
       </>
     );
   };
@@ -1358,7 +1435,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
             <button
               type="button"
               className="btn is-tonal"
-              disabled={loading}
+              disabled={loading || readingWayback}
               onClick={() => void restoreThread(ARCHIVE_LIMIT, restore.source)}
             >
               {loading ? (
@@ -1375,7 +1452,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
               )}
             </button>
           )}
-          {loading ? null : (
+          {loading || readingWayback ? null : (
             <button
               type="button"
               className="btn is-text"
@@ -1521,7 +1598,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
           <div className="archive-banner" role="status">
             <Icon name="archive" />
             <span>
-              {restore.source === "PullPush"
+              {post?.waybackAt ? "Wayback snapshot · text only." : restore.source === "PullPush"
                 ? `PullPush copy · up to ${PULLPUSH_LIMIT} comments.`
                 : "Archived copy."}{" "}
               Reddit no longer shows this thread, so voting and replying are off.
@@ -1562,7 +1639,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
             {body || excerpt ? (
               <section className="post-selftext">
                 {translation.translated}
-                {translation.original && (body ? <Markdown source={body} /> : (
+                {translation.original && (shown.waybackAt ? <div className="md wayback-text">{body}</div> : body ? <Markdown source={body} /> : (
                   <div className="md"><p style={{ color: "var(--text-2)" }}>{excerpt}</p></div>
                 ))}
               </section>
@@ -1677,9 +1754,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
               </button>
             </div>
           ) : null}
-          {archiveOnly && restore.source === "PullPush" ? (
-            <div className="archive-backups">{waybackButton}</div>
-          ) : null}
+          {archiveOnly && (post?.waybackAt || restore.source === "PullPush" || !tree?.length) ? backups() : null}
           {tree && !tree.length && !(archiveOnly && notice) ? (
             <div className="comments-empty">
               {archiveOnly

@@ -4,6 +4,7 @@ import type { CommentNode } from "../../shared/api";
 import { normalizeComments } from "../../providers/reddit/reddit.ts";
 import {
   ArchiveError,
+  addWaybackComments,
   archivedComments,
   archivedPost,
   archivedReplies,
@@ -224,6 +225,23 @@ test("PullPush rebuilds a bounded thread from unordered comments, excluding othe
   const partial = await archivedThread("p", 100, lookup);
   assert.equal(partial.post.body, "Body");
   assert.match(partial.notice!, /Couldn't load comments/);
+});
+
+test("Wayback fills gaps without replacing recoveries or reviving author deletions", () => {
+  const first = normalizeComments([
+    comment("a", "Original"), comment("b", "[deleted]"), comment("c", "[removed]"),
+    comment("d", "Orphan", { parent_id: "t1_c" }),
+  ]).comments;
+  const more = normalizeComments([
+    comment("a", "Different"), comment("b", "Private"), comment("c", "From Wayback"),
+    comment("d", "Duplicate", { parent_id: "t1_c" }),
+  ]).comments.map((node) => ({ ...node, waybackAt: 123 }));
+  const merged = addWaybackComments(first, more);
+  assert.deepEqual(merged.map((c) => c.body), ["Original", "[deleted]", "From Wayback"]);
+  assert.deepEqual(merged[2]?.replies.map((c) => c.body), ["Orphan"]);
+  assert.equal(first[2]?.replies.length, 0);
+  const live = withArchived(first, new Map([["t1_c", more[2]!]]), new Set(["t1_c"]));
+  assert.equal(live[2]?.waybackAt, 123);
 });
 
 test("Wayback gets the thread path without tracking data or a focused comment", () => {

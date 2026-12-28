@@ -169,7 +169,9 @@ export const CommentRow = memo(
           {node.distinguished === 'moderator' ? (
             <span className="badge mod">MOD</span>
           ) : null}
-          {node.archive === 'restored' ? (
+          {node.waybackAt ? (
+            <span className="badge archive" title={`Captured ${fullDate(node.waybackAt)}`}>WAYBACK</span>
+          ) : node.archive === 'restored' ? (
             <span className="badge archive" title="Restored from the archive">ARCHIVE</span>
           ) : null}
           {node.authorFlair ? <FlairChip flair={node.authorFlair} /> : null}
@@ -238,7 +240,9 @@ export const CommentRow = memo(
           ) : (
             <>
               {translation.translated}
-              {translation.original && <Markdown source={node.body} media={node.media} />}
+              {translation.original && (node.waybackAt
+                ? <div className="md wayback-text">{node.body}</div>
+                : <Markdown source={node.body} media={node.media} />)}
               {translation.controls}
             </>
           )}

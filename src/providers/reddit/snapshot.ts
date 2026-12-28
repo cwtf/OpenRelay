@@ -42,7 +42,7 @@ function textBody(el: Element, permalink: string): Element | undefined {
 }
 
 /** A `<shreddit-post>` as Reddit's JSON describes a post. */
-function shredditPost(el: Element): Raw | null {
+function shredditPost(el: Element, readBody = bodyOf): Raw | null {
   const attr = (name: string) => el.getAttribute(name) ?? "";
   const id = attr("id");
   if (!/^t3_[a-z0-9]+$/i.test(id) || el.hasAttribute("promoted")) return null;
@@ -63,7 +63,7 @@ function shredditPost(el: Element): Raw | null {
     score: Number(attr("score")),
     num_comments: Number(attr("comment-count")),
     is_self: type === "text",
-    selftext: bodyOf(textBody(el, permalink), id),
+    selftext: readBody(textBody(el, permalink), id),
     over_18: el.hasAttribute("nsfw"),
     spoiler: el.hasAttribute("spoiler"),
     saved: el.hasAttribute("saved") ? attr("saved") !== "false" : undefined,
@@ -153,7 +153,7 @@ function oldRedditPost(el: Element): Raw | null {
 }
 
 /** A `<shreddit-comment>` or old Reddit `.thing.comment`, as Reddit's JSON describes it. */
-function comment(el: Element, postId: string): Raw | null {
+function comment(el: Element, postId: string, readBody = bodyOf): Raw | null {
   const attr = (name: string) => el.getAttribute(name);
   const id = attr("thingid") || attr("data-fullname") || "";
   if (!/^t1_[a-z0-9]+$/i.test(id)) return null;
@@ -170,7 +170,7 @@ function comment(el: Element, postId: string): Raw | null {
       postId,
     author,
     body: slot
-      ? bodyOf(slot, attr("postid") || postId)
+      ? readBody(slot, attr("postid") || postId)
       : el.querySelector(":scope > .entry .usertext-body .md")?.textContent?.trim() ||
         (author ? "" : "[deleted]"),
     score: Number(attr("score") || attr("data-score")),
@@ -185,7 +185,7 @@ function comment(el: Element, postId: string): Raw | null {
 }
 
 /** Where to load the comments a page of new Reddit's HTML left out. */
-function moreComments(doc: Document): MoreComments[] {
+function moreComments(doc: Document | DocumentFragment): MoreComments[] {
   const found: MoreComments[] = [];
   for (const el of doc.querySelectorAll('faceplate-partial[src*="/more-comments/"]')) {
     const path = el.getAttribute("src");
@@ -204,7 +204,7 @@ function moreComments(doc: Document): MoreComments[] {
  * A page or piece Reddit sent, read away from the page: Reddit's own script
  * would first unpack the posts and comments it defers into `<template>`s.
  */
-function unpack(doc: Document) {
+function unpack(doc: Document | DocumentFragment) {
   for (let round = 0; round < 5; round++) {
     const deferred = Array.from(doc.querySelectorAll("template")).filter((t) =>
       t.content.querySelector(
@@ -218,6 +218,30 @@ function unpack(doc: Document) {
 export function readHtmlPage(doc: Document): HtmlPage {
   unpack(doc);
   return readSnapshot(doc);
+}
+
+/** Template contents stay inert. Never attach the capture to a live document. */
+export function readWaybackSnapshot(html: string, postId: string): Snapshot {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const doc = template.content;
+  unpack(doc);
+  for (const el of doc.querySelectorAll(
+    "script, style, noscript, template, iframe, object, embed, svg, img, video, audio, link, base, shreddit-player, shreddit-player-2, faceplate-partial",
+  )) el.remove();
+  for (const el of doc.querySelectorAll("shreddit-comment[postid]")) {
+    if (el.getAttribute("postid") !== postId) el.remove();
+  }
+  // Older Reddit pages put the byline and score in the visible row only.
+  for (const el of doc.querySelectorAll(".thing.comment, .thing.link")) {
+    const author = el.querySelector(":scope > .entry .tagline a.author")?.textContent?.trim();
+    if (author && !el.hasAttribute("data-author")) el.setAttribute("data-author", author);
+    const score = el.querySelector(":scope > .entry .score.unvoted, :scope > .midcol .score.unvoted")
+      ?.textContent?.match(/^-?\d+/)?.[0];
+    if (score && !el.hasAttribute("data-score")) el.setAttribute("data-score", score);
+  }
+  for (const el of doc.querySelectorAll("p, br, li, blockquote, pre")) el.after("\n");
+  return readSnapshot(doc, (el) => el?.textContent?.trim());
 }
 
 /** Compact search cards have permalinks and titles even without a full post element. */
@@ -276,11 +300,11 @@ export function profileListing(doc: Document): ListingResponse {
 }
 
 /** The posts and comment tree on a page. */
-export function readSnapshot(doc: Document): HtmlPage {
+export function readSnapshot(doc: Document | DocumentFragment, readBody = bodyOf): HtmlPage {
   const posts: PostDetail[] = [];
   const seen = new Set<string>();
   for (const el of doc.querySelectorAll("shreddit-post, .thing.link")) {
-    const raw = el.localName === "shreddit-post" ? shredditPost(el) : oldRedditPost(el);
+    const raw = el.localName === "shreddit-post" ? shredditPost(el, readBody) : oldRedditPost(el);
     if (!raw || seen.has(String(raw.name))) continue;
     seen.add(String(raw.name));
     posts.push(normalizePost(raw));
@@ -290,7 +314,7 @@ export function readSnapshot(doc: Document): HtmlPage {
   const comments: CommentNode[] = [];
   const byId = new Map<string, CommentNode>();
   for (const el of doc.querySelectorAll("shreddit-comment, .thing.comment")) {
-    const raw = comment(el, posts[0]?.id ?? "");
+    const raw = comment(el, posts[0]?.id ?? "", readBody);
     if (!raw || byId.has(String(raw.name))) continue;
     if (!raw.permalink) raw.permalink = posts[0]?.permalink ?? "";
     const [node] = normalizeComments([{ kind: "t1", data: raw }]).comments;

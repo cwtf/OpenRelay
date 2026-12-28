@@ -231,6 +231,9 @@ export type ReaderView = HostChannel & {
 };
 
 export type ReaderHost = {
+  /** The extension needs a user gesture. Native readers fetch the replay outside the WebView. */
+  allowWayback?(): Promise<boolean>;
+  fetchWayback?(url: string): Promise<string>;
   /** Only the extension needs a per-origin grant. Native apps post outside the WebView. */
   allowAI?(origin: string): Promise<boolean>;
   /** A null body requests the model list via GET. */

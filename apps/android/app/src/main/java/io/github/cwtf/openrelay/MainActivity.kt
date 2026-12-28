@@ -355,12 +355,13 @@ class MainActivity : ComponentActivity() {
             }
             if (request.optString("kind") != "rpc") return@addWebMessageListener
             val response = JSONObject().put("kind", "rpc").put("id", request.opt("id"))
-            if (request.optString("method") == "media.fetch") {
+            val wayback = request.optString("method") == "wayback.fetch"
+            if (wayback || request.optString("method") == "media.fetch") {
                 // Off the main thread; the answer goes back on it.
                 val url = request.optString("args")
                 network.execute {
                     try {
-                        response.put("value", fetchMedia(url))
+                        response.put("value", if (wayback) fetchWayback(url) else fetchMedia(url))
                     } catch (error: Exception) {
                         response.put("error", error.message ?: "Request failed")
                     }
@@ -730,10 +731,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun fetchWayback(value: String): String {
+        require(Regex("""https://web\.archive\.org/web/\d{14}/https?://(?:(?:www|old)\.)?reddit\.com/(?:r/\w+/)?comments/[a-z0-9]+(?:/[\w-]+)?/?""", RegexOption.IGNORE_CASE).matches(value))
+        val (type, bytes) = fetchBytes(value, 8 * 1024 * 1024)
+        require(type == "text/html")
+        return bytes.toString(Charsets.UTF_8)
+    }
+
     /** An image from [MEDIA_HOSTS] for an offline post: `{type, data}` with the bytes as base64. */
     private fun fetchMedia(value: String): JSONObject {
         val uri = Uri.parse(value)
         require(uri.scheme == "https" && uri.host in MEDIA_HOSTS) { "Not a Reddit image" }
+        val (type, bytes) = fetchBytes(value, MEDIA_MAX_BYTES)
+        return JSONObject().put("type", type).put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+    }
+
+    private fun fetchBytes(value: String, limit: Int): Pair<String, ByteArray> {
         val connection = URL(value).openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
@@ -741,7 +754,7 @@ class MainActivity : ComponentActivity() {
             connection.readTimeout = 30_000
             val status = connection.responseCode
             if (status != 200) throw IllegalStateException("HTTP $status")
-            if (connection.contentLengthLong > MEDIA_MAX_BYTES) throw IllegalStateException("Too large")
+            if (connection.contentLengthLong > limit) throw IllegalStateException("Too large")
             val bytes = ByteArrayOutputStream()
             connection.inputStream.use { input ->
                 val buffer = ByteArray(64 * 1024)
@@ -749,12 +762,10 @@ class MainActivity : ComponentActivity() {
                     val read = input.read(buffer)
                     if (read < 0) break
                     bytes.write(buffer, 0, read)
-                    if (bytes.size() > MEDIA_MAX_BYTES) throw IllegalStateException("Too large")
+                    if (bytes.size() > limit) throw IllegalStateException("Too large")
                 }
             }
-            return JSONObject()
-                .put("type", connection.contentType?.substringBefore(';')?.trim() ?: "")
-                .put("data", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP))
+            return (connection.contentType?.substringBefore(';')?.trim() ?: "") to bytes.toByteArray()
         } finally {
             connection.disconnect()
         }

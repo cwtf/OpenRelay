@@ -391,6 +391,8 @@ function extensionHost(): ReaderHost {
   const cloud = extensionCloud(api);
   return {
     name: "extension",
+    allowWayback: async () =>
+      api?.permissions?.request({ origins: ["https://web.archive.org/*"] }) ?? false,
     allowAI: async (origin) => {
       const url = new URL(origin);
       if (!api?.permissions || (url.protocol !== "https:" &&
