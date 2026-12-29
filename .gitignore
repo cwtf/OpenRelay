@@ -3,6 +3,7 @@ dist/
 dist-firefox/
 *.xpi
 test-results/
+/work/
 *.tsbuildinfo
 *.zip
 # Packed extension and its private signing key (never commit the key)
@@ -20,11 +21,8 @@ apps/android/local.properties
 apps/android/keystore.properties
 *.jks
 *.keystore
-# ...except the official packages in releases/ (see tools/build-apps.mjs)
-!releases/**/*.zip
-!releases/**/*.xpi
-# The desktop exes are too large for the repository; they go to GitHub Releases
-releases/desktop/
+# Built packages; they go to GitHub Releases (see tools/build-apps.mjs)
+/releases/
 
 # Cloud sync client IDs (see docs/cloud-sync-plan.md)
 cloud.config.json

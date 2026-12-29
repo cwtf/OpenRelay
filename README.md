@@ -16,11 +16,11 @@ A **Relay-style reader for Reddit and Lemmy**, available as a browser extension,
 
 ## Downloads
 
-Release packages are on the [Releases page](https://github.com/cwtf/OpenRelay/releases): the Windows installer and portable exe, the Android APK, the Chrome extension (`.zip` and signed `.crx`) and the Firefox add-on. All but the exes, which are too large for the repository, are also in **releases/**: **releases/chrome/**, **releases/firefox/** and **releases/android/**. `npm run build:apps` rebuilds all of them (`-- chrome`, `-- firefox`, `-- exe` or `-- apk` for some), and `-- --publish` uploads them to the release for the current version.
+Release packages are on the [Releases page](https://github.com/cwtf/OpenRelay/releases): the Windows installer and portable exe, the Android APK, the Chrome extension (`.zip` and signed `.crx`) and the Firefox add-on. `npm run build:apps` rebuilds all of them into **releases/**, which is git-ignored (`-- chrome`, `-- firefox`, `-- exe` or `-- apk` for some), and `-- --publish` uploads them to the release for the current version.
 
 ## Install in Chrome
 
-The built extension is in **dist/**, or unzip **releases/chrome/OpenRelay-*-chrome.zip** and use that folder.
+The built extension is in **dist/**, or unzip **OpenRelay-*-chrome.zip** from the [Releases page](https://github.com/cwtf/OpenRelay/releases) and use that folder.
 
 1. Open **chrome://extensions** in Chrome.
 2. Turn on **Developer mode**.
@@ -38,13 +38,13 @@ Press **Original**, the first button in the bar at the bottom of every reader sc
 2. Click **Load Temporary Add-on…** and select **dist-firefox/manifest.json**.
 3. Open or refresh a Reddit page.
 
-**releases/firefox/OpenRelay-*-unsigned.xpi** is the same add-on packed for signing or for **Load Temporary Add-on…**. Firefox removes temporary add-ons when it restarts. To keep it installed, have Mozilla sign it, for example with `web-ext sign` as an unlisted add-on on addons.mozilla.org. Firefox for Android (142 or later) also installs only signed add-ons. The add-on ID, `openrelay-reddit@cwtf`, is set in `tools/build.mjs`; keep it unchanged once the add-on is published, or updates won't reach existing installs.
+**OpenRelay-*-unsigned.xpi** on the [Releases page](https://github.com/cwtf/OpenRelay/releases) is the same add-on packed for signing or for **Load Temporary Add-on…**. Firefox removes temporary add-ons when it restarts. To keep it installed, have Mozilla sign it, for example with `web-ext sign` as an unlisted add-on on addons.mozilla.org. Firefox for Android (142 or later) also installs only signed add-ons. The add-on ID, `openrelay-reddit@cwtf`, is set in `tools/build.mjs`; keep it unchanged once the add-on is published, or updates won't reach existing installs.
 
 ## Install in Edge Canary on Android
 
 Microsoft Edge Canary for Android can sideload extensions from a `.crx` file, so the extension also runs on Android, as an alternative to the [Android app](#android-app).
 
-1. Use **releases/chrome/OpenRelay-*.crx**. To pack it yourself, `npm run build:apps -- chrome` signs it with **dist.pem** in the repo root. Without that key, pack **dist** in **chrome://extensions** with **Developer mode** on (**Pack extension**); Chrome writes **dist.crx** and a new private key, **dist.pem**, next to the folder. Keep the key to sign later updates, and don't share it.
+1. Download **OpenRelay-*.crx** from the [Releases page](https://github.com/cwtf/OpenRelay/releases). To pack it yourself, `npm run build:apps -- chrome` signs it with **dist.pem** in the repo root. Without that key, pack **dist** in **chrome://extensions** with **Developer mode** on (**Pack extension**); Chrome writes **dist.crx** and a new private key, **dist.pem**, next to the folder. Keep the key to sign later updates, and don't share it.
 2. Copy the `.crx` to your phone.
 3. Install **Microsoft Edge Canary** from Google Play.
 4. In Edge Canary, open **Settings → About Microsoft Edge** and tap the build number repeatedly until developer options are enabled.
@@ -79,7 +79,7 @@ Sign in to Reddit inside the app, with your Reddit username and password. Google
 
 **apps/android/** wraps OpenRelay in an Android app (Android 10 or later): Reddit in one WebView, with the reader in a second WebView over it. Reddit's CSP doesn't allow the reader's origin as an iframe, so the app shows the reader itself and relays the bridge's messages between the two views.
 
-To install it, copy **releases/android/OpenRelay-*.apk** to your phone and open it. Android asks you to allow installs from the app you opened it with (your file manager or browser). The app isn't on Google Play.
+To install it, copy **OpenRelay-*.apk** from the [Releases page](https://github.com/cwtf/OpenRelay/releases) to your phone and open it. Android asks you to allow installs from the app you opened it with (your file manager or browser). The app isn't on Google Play.
 
 **Original**, the first button in the bar at the bottom of every reader screen, shows Reddit's own page; an **OpenRelay** button at the bottom left of that page brings the reader back. Offline, the same spot in the bar is **Try Reddit**. Sign in to Reddit inside the app, with your Reddit username and password; Google and Apple sign-in refuse to run in WebViews. Reddit links load in the app, with the same session. Other links open in a Custom Tab over the app, coloured like the reader's theme, or in the app that handles them (YouTube's, say); turn off **Settings › Links › Open links in the app** to open them in your default browser instead.
 
@@ -331,5 +331,5 @@ Validated: injection, loaded-page feeds, settings persistence, the subscriptions
 - `apps/desktop/` — the Electron desktop app (`src/main.js`, `src/preload.cjs`) and its smoke tests.
 - `apps/android/` — the Android app (`MainActivity.kt`, and the `page-host.js` and `reader-host.js` shims in its assets).
 - `assets/branding/` — the [Reply R icon](assets/branding/reply-r.svg); `tools/build-icons.py` generates every platform's icons from it.
-- `releases/` — the official packages, one folder per platform.
+- `releases/` — the packages `npm run build:apps` builds, one folder per platform (git-ignored).
 - `docs/` — guides to packaging the desktop app and to the wrapper apps' design.

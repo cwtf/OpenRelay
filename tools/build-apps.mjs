@@ -13,10 +13,8 @@
 //
 // The packages are then copied into releases/<desktop|android|chrome|firefox>/,
 // named with their version (a rebuild of the same version replaces its files).
-// Those folders are committed as the project's official downloads, except
-// releases/desktop/: the exes are too close to GitHub's 100 MiB file limit, so
-// they're git-ignored and published as GitHub Release assets instead. Debug
-// APKs are never copied there.
+// releases/ is git-ignored; the official downloads are GitHub Release assets.
+// Debug APKs are never copied there.
 //
 // --publish then uploads this run's packages to the GitHub Release
 // v<package.json version> with the GitHub CLI (gh), creating it as a draft at
@@ -36,8 +34,6 @@ const desktop = join(root, "apps/desktop");
 const android = join(root, "apps/android");
 const releases = join(root, "releases");
 const crxKey = join(root, "dist.pem");
-// GitHub rejects pushes containing a file over 100 MiB.
-const GITHUB_FILE_LIMIT = 100 * 1024 * 1024;
 
 const TARGETS = ["exe", "apk", "chrome", "firefox"];
 const args = process.argv.slice(2);
@@ -186,14 +182,6 @@ if (buildFirefox)
 
 const size = (source) => (typeof source === "string" ? statSync(source).size : source.length);
 const mib = (source) => `${(size(source) / 1024 / 1024).toFixed(1)} MiB`;
-
-// Everything but the git-ignored desktop folder gets committed.
-const tooLarge = packages.filter(([folder, , source]) => folder !== "desktop" && size(source) > GITHUB_FILE_LIMIT);
-if (tooLarge.length)
-  fail(
-    `Not copied to releases/, since GitHub rejects committed files over 100 MiB:\n` +
-      tooLarge.map(([folder, name, source]) => `  ${folder}/${name} (${mib(source)})`).join("\n"),
-  );
 
 for (const [folder, name, source] of packages) {
   mkdirSync(join(releases, folder), { recursive: true });
