@@ -1,8 +1,8 @@
 import { readJson, readPosts, writeJson } from "./storage";
 import { siteKey } from "./site";
 
-// Read posts: opening a post marks it read (PostScreen), and so can the post
-// menu or, with "Mark read on scroll", scrolling past it. Feeds can hide them.
+// Opening a post or marking it read from its menu always counts. Opening its
+// media and scrolling past it each have their own setting.
 
 const markedListeners = new Set<(id: string) => void>();
 

@@ -333,6 +333,7 @@ export type Prefs = {
   compactCrossposts: boolean;
   /** Hide posts you've read from feeds; the feed's "Hide read" button overrides it per feed. */
   hideRead: boolean;
+  markReadOnMediaOpen: boolean;
   /** Also mark posts read once they scroll off the top of a feed. */
   markReadOnScroll: boolean;
   /** Relay's tablet setting: single or dual pane, per orientation. */
@@ -371,6 +372,7 @@ export const DEFAULT_PREFS: Prefs = {
   showThumbnails: true,
   compactCrossposts: false,
   hideRead: false,
+  markReadOnMediaOpen: true,
   markReadOnScroll: false,
   paneModePortrait: "auto",
   paneModeLandscape: "auto",

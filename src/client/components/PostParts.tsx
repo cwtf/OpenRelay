@@ -19,6 +19,7 @@ import { age, compact, controversialRatio, duration, fullDate } from '../lib/for
 import { openUrl } from '../lib/platform';
 import { savablePostMedia, savableOn, type SavedMedia } from '../lib/savedMedia';
 import type { SaveState } from '../lib/saveProgress';
+import { readPosts } from '../lib/storage';
 import { Icon, type IconName } from './Icon';
 
 // ------------------------------------------------------- controversy
@@ -256,10 +257,12 @@ export const viewerSpecFor = (
 });
 
 /** Activate a post's primary media: viewer for images/video, browser for links. */
-export const useActivateMedia = () => {
+const useActivateMedia = (post: PostSummary) => {
   const nav = useNav();
-  return (post: PostSummary, index: number, origin: Element | null) => {
+  const { prefs } = usePrefs();
+  return (index: number, origin: Element | null) => {
     if (hasViewerMedia(post)) {
+      if (prefs.markReadOnMediaOpen) readPosts.add(post.id);
       nav.openMedia(viewerSpecFor(post, index, origin));
     } else if (post.media.kind === 'link' || post.media.kind === 'embed') {
       nav.openLink(post.media.url);
@@ -319,7 +322,7 @@ const thumbUrl = (post: PostSummary): string | undefined => {
 };
 
 export const Thumb = ({ post }: { post: PostSummary }) => {
-  const activate = useActivateMedia();
+  const activate = useActivateMedia(post);
   const { blurred } = useSensitive(post);
   const [failed, setFailed] = useState(false);
   const url = thumbUrl(post);
@@ -359,7 +362,7 @@ export const Thumb = ({ post }: { post: PostSummary }) => {
       aria-label={`Open ${media.kind}`}
       onClick={(event) => {
         event.stopPropagation();
-        activate(post, 0, event.currentTarget);
+        activate(0, event.currentTarget);
       }}
     >
       {url && !failed ? (
@@ -490,15 +493,13 @@ const InlineLoop = ({ src, poster }: { src: string; poster?: string }) => {
 type MediaFrameProps = { post: PostSummary; variant: 'card' | 'detail' };
 
 export const MediaFrame = ({ post, variant }: MediaFrameProps) => {
-  const nav = useNav();
+  const open = useActivateMedia(post);
   const { prefs } = usePrefs();
   const { blurred, label, reveal } = useSensitive(post);
   const media = post.media;
   const detail = variant === 'detail';
   const minRatio = detail ? 0.3 : 0.5;
   const maxRatio = detail ? 1.9 : 1.25;
-  const open = (index: number, el: Element | null) =>
-    nav.openMedia(viewerSpecFor(post, index, el));
 
   switch (media.kind) {
     case 'image':
@@ -694,7 +695,7 @@ export const MediaFrame = ({ post, variant }: MediaFrameProps) => {
               onClick={(event) => {
                 event.stopPropagation();
                 if (blurred) reveal();
-                else nav.openLink(media.url);
+                else open(0, event.currentTarget);
               }}
               aria-label={`Open link to ${media.domain}`}
             >

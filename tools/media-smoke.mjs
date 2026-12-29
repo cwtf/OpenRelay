@@ -36,6 +36,7 @@ const post = (name) => {
       id: name, name: "t3_" + name, title: `A ${name} image`, author: "u", subreddit: "test",
       permalink: `/r/test/comments/${name}/x/`, url, post_hint: "image", is_self: false,
       domain: "i.redd.it", score: 1, num_comments: 0, created_utc: 1700000000,
+      spoiler: name === "tall",
       preview: { images: [{ source: { url, width, height } }] },
     },
   };
@@ -128,6 +129,9 @@ try {
     if (!app) await page.waitForTimeout(100);
   }
   await app.getByText("A tiny image").waitFor({ timeout: 20000 });
+  const isRead = (card) => card.evaluate((el) => el.classList.contains("is-read"));
+  await app.getByRole("button", { name: "Reveal Spoiler media" }).click();
+  assert.equal(await app.locator(".post.is-read").count(), 0, "revealing a preview leaves it unread");
   for (const name of Object.keys(shapes)) {
     const card = app.locator(".post", { hasText: `A ${name} image` });
     await card.getByRole("button", { name: /Open (image|media)/ }).first().click();
@@ -151,7 +155,17 @@ try {
     assert.equal(await app.getByRole("button", { name: "Save for replies" }).count(), 0);
     await app.locator("body").press("Escape");
     await app.locator(".viewer").waitFor({ state: "detached" });
+    assert.equal(await isRead(card), true, "opening an image marks its post read by default");
   }
+  const toggleMediaRead = async (expected) => {
+    await app.getByRole("button", { name: "Settings", exact: true }).dispatchEvent("click");
+    const toggle = app.getByRole("switch", { name: /Mark read when opening media/ });
+    assert.equal(await toggle.getAttribute("aria-checked"), String(expected));
+    await toggle.click();
+    await app.locator("body").press("Escape");
+    await app.locator(".has-sheet").waitFor({ state: "detached" });
+  };
+  await toggleMediaRead(true);
   // A vertical swipe closes images and videos alike; a short one springs back.
   const swipe = async (dy) => {
     const x = viewport.width / 2;
@@ -178,6 +192,9 @@ try {
     await swipe(-220);
     await app.locator(".viewer").waitFor({ state: "detached" });
   }
+  const videoCard = app.locator(".post", { hasText: "A video" });
+  assert.equal(await isRead(videoCard), false, "media opens leave posts unread when disabled");
+  await toggleMediaRead(false);
   // The opened post follows the Layout setting, like the feed.
   const openPost = async (title) => {
     // In Cards the image covers the card's centre (and opens the viewer), so
@@ -203,6 +220,11 @@ try {
 
   await switchLayout();
   await app.locator('.feed[data-layout="compact"]').waitFor();
+  await videoCard.locator(".thumb").click();
+  await app.locator(".viewer").waitFor();
+  await app.locator("body").press("Escape");
+  await app.locator(".viewer").waitFor({ state: "detached" });
+  assert.equal(await isRead(videoCard), true, "opening a video thumbnail marks its post read");
   post = await openPost("A wide image");
   const row = post.locator('.post-head-row[data-layout="compact"]');
   await row.locator(".thumb").waitFor();

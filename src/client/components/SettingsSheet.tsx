@@ -329,6 +329,12 @@ export const SettingsSheet = ({ onClosed }: { onClosed: () => void }) => {
             onChange={set("hideRead")}
           />
           <Toggle
+            label="Mark read when opening media"
+            hint="Mark a post as read when you open its image, gallery, video or GIF"
+            value={prefs.markReadOnMediaOpen}
+            onChange={set("markReadOnMediaOpen")}
+          />
+          <Toggle
             label="Mark read on scroll"
             hint="Also mark posts read once you scroll past them"
             value={prefs.markReadOnScroll}

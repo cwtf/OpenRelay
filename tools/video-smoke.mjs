@@ -213,8 +213,10 @@ try {
   }
   const card = app.locator('.post', { hasText: 'Video htmlgif' });
   await card.getByText('GIF', { exact: true }).first().waitFor();
+  assert.equal(await card.evaluate((el) => el.classList.contains('is-read')), false, 'GIF preview stays unread');
   const feedGif = await open('htmlgif');
   await play(feedGif);
+  assert.equal(await card.evaluate((el) => el.classList.contains('is-read')), true, 'opening a GIF marks its post read');
   assert.equal(await feedGif.evaluate((v) => v.muted && v.loop && !v.controls), true);
   assert.equal(await feedGif.getAttribute('src'), htmlGifSource, 'HTML GIF uses its direct MP4');
   await close();
