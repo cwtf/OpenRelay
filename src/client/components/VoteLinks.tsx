@@ -19,13 +19,12 @@ import { Icon } from "./Icon";
 export const useVoteToggle = (thingId: string, vote: Vote | undefined, score: number) => {
   const state = useVote(thingId);
   const current: Vote = state.vote ?? vote ?? 0;
-  const shown = state.score ?? score;
   return {
+    ...state,
     current,
-    pending: state.pending,
     /** Voting failed and the reader sends you to the site to vote. */
     fallback: Boolean(state.fallback),
-    cast: (direction: Vote) => void castVote(thingId, direction, current, shown),
+    cast: (direction: Vote) => void castVote(thingId, direction, current, score),
   };
 };
 
@@ -225,9 +224,13 @@ export const VoteLinks = ({
   kind,
   variant,
 }: VoteLinksProps) => {
-  const state = useVote(thingId);
-  const current: Vote = state.vote ?? vote ?? 0;
-  const shown = state.score ?? score;
+  const state = useVoteToggle(thingId, vote, score);
+  const { current, commentBase } = state;
+  // The underlying page can be older than the thread. Only adjust the
+  // fetched comment count for a vote made against that same count.
+  const shown = kind === "comment"
+    ? score + (commentBase?.score === score ? current - (vote ?? commentBase.vote) : 0)
+    : state.score ?? score;
   const href = new URL(redditUrl(permalink) || pageUrl.href);
   href.searchParams.set("openrelay", "off");
   // The hybrid feed's Lemmy posts show their score; they're voted on there.
@@ -246,7 +249,7 @@ export const VoteLinks = ({
         data-ripple
         onClick={(event) => {
           event.stopPropagation();
-          void castVote(thingId, direction, current, shown);
+          state.cast(direction);
         }}
       >
         <Icon name={direction === 1 ? "up" : "down"} />
@@ -258,7 +261,7 @@ export const VoteLinks = ({
     current,
     state.pending,
     draggable,
-    (direction) => void castVote(thingId, direction, current, shown),
+    state.cast,
   );
   // A hidden score stays hidden after a vote: the page's count is a placeholder
   // too. A clock when the community says how long for, else a dashed ring.

@@ -23,36 +23,26 @@ export function withMoreReplies(
   };
 }
 
-const descendants = (node: CommentNode): number =>
-  node.replies.reduce((sum, reply) => sum + 1 + descendants(reply), 0);
-
 /**
- * A reloaded thread with the replies already opened in the one it replaces.
- * "Load more comments" fetches the whole thread again with a higher limit,
- * so a comment whose "more replies" were loaded would lose them: where the
- * shown copy of a comment has more below it than the new one, its replies
- * stay. The comment itself (score, text) comes from the new copy.
+ * Refresh and "Load more comments" can omit replies opened separately.
+ * Keep those extras, but use fresh scores and text at every depth.
  */
 export function keepLoadedReplies(
   shown: CommentNode[],
   fresh: CommentNode[],
 ): CommentNode[] {
-  const byId = new Map<string, CommentNode>();
-  const index = (nodes: CommentNode[]) => {
-    for (const node of nodes) {
-      byId.set(node.id, node);
-      index(node.replies);
+  const byId = new Map(shown.map((node) => [node.id, node]));
+  return fresh.map((node) => {
+    const old = byId.get(node.id);
+    if (!old?.replies.length) return node;
+    const replies = keepLoadedReplies(old.replies, node.replies);
+    if (old.replies.length > replies.length) {
+      const arrived = new Set(replies.map((reply) => reply.id));
+      replies.push(...old.replies.filter((reply) => !arrived.has(reply.id)));
+      return { ...node, replies, moreReplies: old.moreReplies };
     }
-  };
-  index(shown);
-  const merge = (nodes: CommentNode[]): CommentNode[] =>
-    nodes.map((node) => {
-      const old = byId.get(node.id);
-      if (old && descendants(old) > descendants(node))
-        return { ...node, replies: old.replies, moreReplies: old.moreReplies };
-      return node.replies.length ? { ...node, replies: merge(node.replies) } : node;
-    });
-  return merge(fresh);
+    return { ...node, replies };
+  });
 }
 
 /** Every loaded comment in reading order, collapsed ones' replies included. */

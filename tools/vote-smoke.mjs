@@ -20,6 +20,7 @@ const context = await chromium.launchPersistentContext(
 const errors = [];
 const writes = [];
 let signedIn = true;
+let refreshed = false;
 const post = {
   id: "abc",
   name: "t3_abc",
@@ -41,7 +42,7 @@ const comment = (id, extra = {}) => ({
     parent_id: "t3_abc",
     author: id,
     body: "Comment " + id,
-    score: 10,
+    score: refreshed ? 27 : 10,
     created_utc: 1700000000,
     permalink: post.permalink + id + "/",
   },
@@ -115,7 +116,7 @@ await context.route(/^https:\/\/(www|old)\.reddit\.com\//, async (route) => {
                 comment("c1"),
                 comment("c2"),
                 // Fetched by the reader only: no vote buttons on the page.
-                comment("c3", { likes: true }),
+                comment("c3", { likes: refreshed ? null : true }),
               ],
             },
           },
@@ -294,6 +295,21 @@ try {
   assert.equal(writes.length, before + 3);
   await selected(v, 0);
   const apiWrites = writes.length;
+
+  // The original page still has 10 points. A new thread response wins over
+  // both its native controls and a vote we sent through the API.
+  refreshed = true;
+  await app.getByRole("button", { name: "Refresh comments" }).click();
+  const score = (id) => app.locator('.vote[data-thing-id="' + id + '"] .vote-score');
+  await score("t1_c2").filter({ hasText: /^27$/ }).waitFor({ timeout: 3000 });
+  await page.waitForTimeout(2300); // Let vote-status poll the original page again.
+  for (const id of ["t1_c1", "t1_c2", "t1_c3"])
+    assert.equal(await score(id).textContent(), "27");
+  await selected(v, 0);
+  assert.equal(writes.length, apiWrites);
+  await selected(await vote(app, "t1_c2", "up"), 0);
+  assert.equal(await score("t1_c2").textContent(), "26");
+  refreshed = false;
 
   // Signed out: no write, a visible explanation, and the Reddit link as a fallback.
   signedIn = false;

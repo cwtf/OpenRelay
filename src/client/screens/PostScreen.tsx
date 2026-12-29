@@ -17,7 +17,7 @@ import {
   type PostResponse,
   type PostSummary,
 } from "../../shared/api";
-import { pageUrl } from "../../extension/bridge";
+import { offlineMode, pageUrl } from "../../extension/bridge";
 import { useNav, usePane } from "../app/nav";
 import { usePrefs } from "../app/prefs";
 import { CommentRow, MoreRow, type CommentSwipe } from "../components/CommentRow";
@@ -557,7 +557,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
 
   const retry = () => {
     setStatus("loading");
-    void load(sort, limit, true);
+    void load(sort, limit, true, true);
   };
 
   const changeSort = (next: CommentSort) => {
@@ -1539,6 +1539,19 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
                 {plural(commentCount, "comment")} · {sortLabel[sort]}
               </span>
             </div>
+            {tree && !archiveOnly && !offlineMode ? (
+              <button
+                type="button"
+                className={`icon-btn${status === "loading" ? " is-spinning" : ""}`}
+                data-ripple
+                aria-label="Refresh comments"
+                title="Refresh comments"
+                disabled={status === "loading" || status === "more" || loadingAll !== null || loadingIds.size > 0}
+                onClick={retry}
+              >
+                <Icon name="refresh" />
+              </button>
+            ) : null}
             <button
               type="button"
               className="icon-btn"

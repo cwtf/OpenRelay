@@ -7,6 +7,7 @@ import type { NativeVote, Vote, VoteResult } from "../../providers/reddit/votes"
 
 type State = NativeVote & {
   pending: boolean;
+  commentBase?: { score: number; vote: Vote };
   error?: string;
   fallback?: boolean;
 };
@@ -87,9 +88,8 @@ const fail = (id: string, error: string) => {
 };
 
 /**
- * Vote on a post or comment. `current` and `score` are what the reader shows
- * now; they set the target and the new count when the vote goes through
- * Reddit's API rather than the page's own buttons.
+ * Vote on a post or comment. `current` is the selected arrow and `score` is
+ * the fetched count, before any local vote adjustment.
  */
 export async function castVote(
   id: string,
@@ -97,7 +97,8 @@ export async function castVote(
   current: Vote,
   score: number,
 ): Promise<void> {
-  if (states.get(id)?.pending) return;
+  const previous = states.get(id);
+  if (previous?.pending) return;
   if (isLemmyItem(id)) {
     toast(LEMMY_ONLY);
     return;
@@ -110,20 +111,15 @@ export async function castVote(
       direction,
       current,
     });
-    if (result.status === "changed" && result.via === "api") {
-      const target = result.vote ?? 0;
-      publish(id, {
-        available: true,
-        vote: target,
-        score: score - current + target,
-        pending: false,
-        fallback: false,
-        error: undefined,
-      });
-      return;
-    }
     if (result.status === "changed") {
-      publish(id, { ...result, pending: false, fallback: false, error: undefined });
+      const change: State = { ...result, pending: false };
+      if (id.startsWith("t1_")) {
+        const base = previous?.commentBase;
+        change.commentBase = base?.score === score ? base : { score, vote: current };
+      } else if (result.via === "api") {
+        change.score = (previous?.score ?? score) - current + (result.vote ?? 0);
+      }
+      publish(id, change);
       return;
     }
     publish(id, { ...result });

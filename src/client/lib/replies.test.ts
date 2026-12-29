@@ -51,13 +51,14 @@ test("a reloaded thread keeps replies opened in the shown one", () => {
   const opened = { ...node("a", [node("a1"), node("a2"), node("a3")]), moreReplies: false };
   const shown = [opened, node("b", [node("b1")])];
   const fresh = [
-    { ...node("a", [node("a1")]), score: 9 },
+    { ...node("a", [{ ...node("a1"), score: 17 }]), score: 9 },
     node("b", [node("b1", [node("b1x")])]),
     node("c"),
   ];
   const merged = keepLoadedReplies(shown, fresh);
   assert.deepEqual(merged.map((n) => n.id), ["a", "b", "c"]);
   assert.equal(merged[0]!.score, 9);
+  assert.equal(merged[0]!.replies[0]!.score, 17);
   assert.deepEqual(merged[0]!.replies.map((n) => n.id), ["a1", "a2", "a3"]);
   assert.equal(merged[0]!.moreReplies, false);
   // The new copy wins where it has as much or more.
