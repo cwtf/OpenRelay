@@ -275,33 +275,28 @@ export async function archivedReplies(
   return { replies: tree.comments, more: tree.more };
 }
 
-/** IDs of the comments Reddit shows as removed by moderators. */
-export const removedComments = (nodes: CommentNode[]): string[] =>
-  nodes.flatMap((node) => [
-    ...(node.removed === "mods" ? [node.id] : []),
-    ...removedComments(node.replies),
-  ]);
+/** Each removal in a live thread is requested and toggled independently. */
+export type ItemRestore =
+  | { status: "loading"; source: ArchiveSource | "Wayback" }
+  | { status: "missing" | "unreachable"; note?: string }
+  | { status: "done"; source: ArchiveSource | "Wayback"; post?: PostDetail; comment?: CommentNode; hidden?: boolean };
 
 /**
  * Reddit's comments with archived copies in place of the removed ones. Votes,
- * scores and the thread's shape stay Reddit's. Comments that were looked up
- * (`tried`) but not found are marked missing.
+ * scores and the thread's shape stay Reddit's.
  */
 export function withArchived(
   nodes: CommentNode[],
-  found: ReadonlyMap<string, CommentNode>,
-  tried: ReadonlySet<string>,
+  items: ReadonlyMap<string, ItemRestore>,
 ): CommentNode[] {
   return nodes.map((node) => {
     const replies = node.replies.length
-      ? withArchived(node.replies, found, tried)
+      ? withArchived(node.replies, items)
       : node.replies;
-    if (node.removed !== "mods") return { ...node, replies };
-    const copy = found.get(node.id);
-    if (!copy)
-      return tried.has(node.id)
-        ? { ...node, replies, archive: "missing" }
-        : { ...node, replies };
+    const item = node.removed === "mods" ? items.get(node.id) : undefined;
+    if (item?.status === "missing") return { ...node, replies, archive: "missing" };
+    const copy = item?.status === "done" && !item.hidden && item.comment;
+    if (!copy) return replies === node.replies ? node : { ...node, replies };
     const { removed: _removed, media: _media, ...live } = node;
     return {
       ...live,

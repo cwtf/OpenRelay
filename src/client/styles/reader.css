@@ -4125,13 +4125,8 @@ button.appbar-title {
   text-underline-offset: 3px;
 }
 
-/* Restoring removed threads from the archive, only when asked: the bar on a
-   removed post (or above removed comments), the banner over a thread Reddit
-   refuses, and the panel offering to restore one. */
+/* Keep restore controls with the item they affect. */
 .archive-restore {
-  position: sticky;
-  top: 0;
-  z-index: 5;
   padding: 6px 12px;
   background: var(--surface);
 }
@@ -4142,9 +4137,24 @@ button.appbar-title {
   background: var(--surface);
 }
 
-/* Above removed comments it sits under the comments bar, so it sticks there. */
-.comments .archive-restore {
-  top: 44px;
+.comment-restore {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+.comment-restore .btn.is-text {
+  height: 34px;
+  padding: 0 6px;
+  font-size: 13.5px;
+  white-space: normal;
+}
+
+.comment-body .archive-backups .btn.is-text {
+  white-space: normal;
 }
 
 .archive-bar {
@@ -4193,13 +4203,6 @@ button.appbar-title {
   margin: 6px 4px 0;
   color: var(--text-3);
   font-size: 12px;
-}
-
-/* The note under the bar scrolls away while the bar stays. */
-.archive-restore + .archive-note {
-  margin: 0;
-  padding: 0 16px 8px;
-  background: var(--surface);
 }
 
 .archive-captured {
@@ -4287,13 +4290,6 @@ button.appbar-title {
   color: var(--text-3);
   font-style: italic;
   font-size: calc(14.5px * var(--ts));
-}
-
-.comment-removed .archive-missing {
-  display: block;
-  margin-top: 2px;
-  font-style: normal;
-  font-size: 12px;
 }
 
 /* Profile, Inbox and Moderator lists follow the Layout setting, as Relay's

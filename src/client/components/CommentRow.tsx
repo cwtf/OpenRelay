@@ -1,5 +1,5 @@
 import { isLemmyItem, isLemmyName } from '../lib/hybrid';
-import { memo, type CSSProperties } from 'react';
+import { memo, type CSSProperties, type ReactNode } from 'react';
 import type { CommentNode } from '../../shared/api';
 import { age, compact, fullDate } from '../lib/format';
 import { Markdown } from '../lib/markdown';
@@ -53,6 +53,7 @@ type CommentRowProps = {
   swipe?: CommentSwipe | undefined;
   /** An archived thread Reddit no longer shows: no voting, replying or editing. */
   readOnly?: boolean;
+  restoreControl?: ReactNode;
   /** How long the community hides new comments' scores, when known. */
   scoreHideMinutes?: number | undefined;
 };
@@ -68,6 +69,7 @@ export const CommentRow = memo(
     onActions,
     swipe,
     readOnly,
+    restoreControl,
     scoreHideMinutes,
   }: CommentRowProps) => {
     const nav = useNav();
@@ -230,12 +232,9 @@ export const CommentRow = memo(
           </button>
         </div>
         <div className="comment-body">
-          {node.removed ? (
+          {node.removed ? restoreControl ?? (
             <p className="comment-removed">
               {node.removed === 'author' ? 'Deleted by its author' : '[removed]'}
-              {node.archive === 'missing' ? (
-                <span className="archive-missing">Not in the archive</span>
-              ) : null}
             </p>
           ) : (
             <>
@@ -244,6 +243,7 @@ export const CommentRow = memo(
                 ? <div className="md wayback-text">{node.body}</div>
                 : <Markdown source={node.body} media={node.media} />)}
               {translation.controls}
+              {restoreControl}
             </>
           )}
         </div>

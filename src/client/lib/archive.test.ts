@@ -12,7 +12,7 @@ import {
   archivedUserComments,
   archivedUserPosts,
   dayStart,
-  removedComments,
+  type ItemRestore,
   sortArchived,
   waybackUrl,
   withArchived,
@@ -95,8 +95,7 @@ test("fills removed comments with archived copies and marks the rest missing", a
     comment("c", "[deleted]", { author: "[deleted]" }),
     comment("d", "Visible"),
   ]).comments;
-  const ids = removedComments(live);
-  assert.deepEqual(ids, ["t1_a", "t1_b"]);
+  const ids = ["t1_a", "t1_b"];
   serve({
     "/api/comments/ids": {
       data: [comment("a", "Restored text", { is_submitter: true }).data],
@@ -104,7 +103,11 @@ test("fills removed comments with archived copies and marks the rest missing", a
   });
   const found = await archivedComments(ids);
   assert.equal(requests[0]?.url.searchParams.get("ids"), "a,b");
-  const tree = withArchived(live, found, new Set(ids));
+  const items = new Map<string, ItemRestore>([
+    ["t1_a", { status: "done", source: "Arctic Shift", comment: found.get("t1_a") }],
+    ["t1_b", { status: "missing" }],
+  ]);
+  const tree = withArchived(live, items);
   const [a, c, d] = tree as [CommentNode, CommentNode, CommentNode];
   assert.equal(a.body, "Restored text");
   assert.equal(a.author, "ua");
@@ -118,6 +121,10 @@ test("fills removed comments with archived copies and marks the rest missing", a
   assert.equal(c.removed, "author");
   assert.equal(c.archive, undefined);
   assert.equal(d.body, "Visible");
+  items.set("t1_a", { status: "done", source: "Arctic Shift", comment: found.get("t1_a"), hidden: true });
+  const hidden = withArchived(live, items);
+  assert.equal(hidden[0]?.body, "[removed]");
+  assert.equal(hidden[0]?.replies[0]?.archive, "missing");
 });
 
 test("looks up comments in batches of 500", async () => {
@@ -241,7 +248,7 @@ test("Wayback fills gaps without replacing recoveries or reviving author deletio
   assert.deepEqual(merged.map((c) => c.body), ["Original", "[deleted]", "From Wayback"]);
   assert.deepEqual(merged[2]?.replies.map((c) => c.body), ["Orphan"]);
   assert.equal(first[2]?.replies.length, 0);
-  const live = withArchived(first, new Map([["t1_c", more[2]!]]), new Set(["t1_c"]));
+  const live = withArchived(first, new Map([["t1_c", { status: "done", source: "Wayback", comment: more[2] }]]));
   assert.equal(live[2]?.waybackAt, 123);
 });
 
