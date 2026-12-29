@@ -18,8 +18,8 @@ import { itemId, itemText } from "../../providers/profileSearch.ts";
 import { allComments } from "./replies.ts";
 
 /**
- * Arctic Shift handles restoration and profile search. A separate tap asks
- * PullPush for missing items in a thread. The reader fetches from
+ * Arctic Shift handles restoration and profile search. PullPush fills gaps
+ * in restored threads. The reader fetches from
  * its own frame, so requests carry only the IDs, or the username and search:
  * no Reddit cookies and no referrer.
  */
@@ -209,14 +209,13 @@ export async function archivedComments(
  * archive collapses comments past `limit` into "more" markers, like Reddit.
  */
 export async function archivedThread(
-  id: string,
+  post: PostDetail,
   limit: number,
-  lookup?: Lookup,
+  source: ArchiveSource = ARCHIVE_NAME,
 ): Promise<PostResponse> {
-  const post = await archivedPost(id, lookup);
-  if (lookup?.source === "PullPush") return pullPushThread(post);
+  if (source === "PullPush") return pullPushThread(post);
   const children = await get("/comments/tree", {
-    link_id: "t3_" + bare(id),
+    link_id: post.id,
     limit,
   });
   const tree = normalizeComments(scrub(children));

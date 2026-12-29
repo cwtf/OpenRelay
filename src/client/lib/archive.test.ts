@@ -150,7 +150,7 @@ test("builds a whole thread from the archive, blanking author deletions", async 
       ],
     },
   });
-  const page = await archivedThread("t3_p", 100);
+  const page = await archivedThread(await archivedPost("t3_p"), 100);
   const tree = requests.find((r) => r.url.pathname === "/api/comments/tree");
   assert.equal(tree?.url.searchParams.get("link_id"), "t3_p");
   assert.equal(tree?.url.searchParams.get("limit"), "100");
@@ -213,7 +213,7 @@ test("PullPush rebuilds a bounded thread from unordered comments, excluding othe
       comment("d", "Orphan", { link_id: "t3_p", parent_id: "t1_unknown" }).data,
     ] },
   });
-  const result = await archivedThread("t3_p", 100, lookup);
+  const result = await archivedThread(await archivedPost("t3_p", lookup), 100, lookup.source);
   assert.equal(requests[0]?.url.searchParams.get("ids"), "p");
   assert.equal(requests[1]?.url.searchParams.get("link_id"), "t3_p");
   assert.equal(requests[1]?.url.searchParams.get("size"), "100");
@@ -221,8 +221,9 @@ test("PullPush rebuilds a bounded thread from unordered comments, excluding othe
   assert.deepEqual(result.comments.map((c) => c.body), ["[deleted]", "Orphan"]);
   assert.equal(result.comments[0]?.replies[0]?.body, "Reply");
   assert.equal(result.moreComments, false);
-  serve({ "/reddit/search/submission/": { data: [post] } });
-  const partial = await archivedThread("p", 100, lookup);
+  serve({});
+  const partial = await archivedThread(result.post, 100, lookup.source);
+  assert.equal(requests.length, 1, "reuse the recovered post when retrying comments");
   assert.equal(partial.post.body, "Body");
   assert.match(partial.notice!, /Couldn't load comments/);
 });

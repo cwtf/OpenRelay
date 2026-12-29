@@ -56,9 +56,8 @@ import {
   type ArchiveSource,
   withArchived,
   withArchivedPost,
-  type ArchiveFailure,
 } from "../lib/archive";
-import { waybackThread } from "../lib/wayback";
+import { prepareWayback } from "../lib/wayback";
 import {
   animateLayout,
   fadeOutRows,
@@ -199,10 +198,10 @@ const inTree = (nodes: CommentNode[], id: string): boolean =>
  * already looked up; `show` switches between them and Reddit's version.
  */
 type Restore = {
-  source: ArchiveSource;
+  source: ArchiveSource | "Wayback";
   pullPushCount?: number;
   deleted: ReadonlySet<string>;
-  status: "idle" | "loading" | "done" | ArchiveFailure;
+  status: "idle" | "loading" | "done" | "missing" | "unreachable";
   post?: PostDetail;
   postTried: boolean;
   comments: ReadonlyMap<string, CommentNode>;
@@ -221,7 +220,8 @@ const NO_RESTORE: Restore = {
 /** Comments asked of the archive at first, and how many more each time. */
 const ARCHIVE_LIMIT = 100;
 const ARCHIVE_MORE = 200;
-const ARCHIVE_NOTE = `Loads a saved copy from ${ARCHIVE_NAME}, which sees this post's ID.`;
+const ARCHIVE_NOTE = "Arctic Shift receives Reddit IDs. For missing items, PullPush gets the remaining IDs, then Wayback gets the thread URL if allowed.";
+const ARCHIVES = [ARCHIVE_NAME, "PullPush"] as const;
 const archiveMessage = (error: unknown) =>
   error instanceof ArchiveError
     ? error.message
@@ -279,7 +279,6 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
   const focused = useRef(false);
   const [restore, setRestore] = useState<Restore>(NO_RESTORE);
   const [waybackNote, setWaybackNote] = useState("");
-  const [readingWayback, setReadingWayback] = useState(false);
   // Reddit refused the thread and it was rebuilt from the archive: read-only,
   // sorted here, and "more" loads from the archive. The ref stops the sort
   // effect from going back to Reddit.
@@ -369,7 +368,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
     void load(sort, 40, false);
   }, [load, sort]);
 
-  const showArchivedThread = (page: PostResponse, limit: number) => {
+  const showArchivedThread = (page: PostResponse, limit: number, source: Restore["source"]) => {
     requestId.current++; // Drop any Reddit request still on its way.
     archiveOnlyRef.current = true;
     setArchiveOnly(true);
@@ -382,74 +381,142 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
     setMoreRoot(page.moreComments);
     setNotice(page.notice ?? "");
     setStatus("idle");
-    setRestore((current) => ({ ...current, status: "done" }));
+    setRestore((current) => ({ ...current, source, status: "done" }));
   };
 
-  /** Rebuilds the thread from the archive, for a post Reddit refuses. */
-  const restoreThread = async (nextLimit: number, source: ArchiveSource = ARCHIVE_NAME) => {
+  const threadLink = post?.permalink ?? pageUrl.href;
+  const beginRestore = () => {
     const deleted = new Set(restore.deleted);
-    const first = !archiveOnlyRef.current;
+    const read = prepareWayback(postId, threadLink, post?.createdAt, deleted);
     setWaybackNote("");
-    if (first) setRestore((current) => ({ ...current, source, status: "loading" }));
-    else setStatus("more");
-    try {
-      const page = await archivedThread(postId, nextLimit, { source, deleted });
-      showArchivedThread(page, nextLimit);
-    } catch (err) {
-      if (first)
-        setRestore((current) => ({
-          ...current,
-          deleted,
-          status: err instanceof ArchiveError ? err.kind : "unreachable",
-        }));
-      else {
-        toast(archiveMessage(err));
-        setStatus("idle");
+    const loading = (source: Restore["source"]) =>
+      setRestore((current) => ({ ...current, source, status: "loading" }));
+    const wayback = async (wanted?: ReadonlySet<string>) => {
+      loading("Wayback");
+      try {
+        return await read(wanted);
+      } catch (err) {
+        setWaybackNote(err instanceof Error ? err.message : "Couldn't load Wayback.");
+      }
+    };
+    return { deleted, loading, wayback };
+  };
+
+  /** Keep a recovered post even if its comment tree needs another archive. */
+  const restoreThread = async () => {
+    const { deleted, loading, wayback } = beginRestore();
+    let copy: PostDetail | undefined;
+    let page: PostResponse | undefined;
+    let failed = false;
+    for (const source of ARCHIVES) {
+      loading(source);
+      try {
+        copy ??= await archivedPost(postId, { source, deleted });
+        page = await archivedThread(copy, ARCHIVE_LIMIT, source);
+        // Arctic Shift paginates its tree. Only PullPush returns a single, possibly partial page.
+        const expected = Math.max(copy.comments, post?.comments ?? 0);
+        const complete = source === ARCHIVE_NAME
+          ? page.comments.length > 0 || page.moreComments
+          : allComments(page.comments).length >= expected;
+        if (!page.notice && (!expected || complete)) {
+          return showArchivedThread(page, ARCHIVE_LIMIT, source);
+        }
+      } catch (err) {
+        if (deleted.size) {
+          setRestore({ ...restore, deleted, status: "missing" });
+          return;
+        }
+        if (!(err instanceof ArchiveError && err.kind === "missing")) failed = true;
       }
     }
+    const snapshot = await wayback();
+    if (page) {
+      if (snapshot) {
+        page.comments = addWaybackComments(page.comments, snapshot.comments);
+        if (page.comments.length) delete page.notice;
+      }
+      return showArchivedThread(page, ARCHIVE_LIMIT, "PullPush");
+    }
+    if (snapshot) return showArchivedThread(snapshot, ARCHIVE_LIMIT, "Wayback");
+    setRestore({ ...restore, deleted, status: failed ? "unreachable" : "missing" });
   };
 
   /** Fills in the removed post and comments Reddit still shows. */
-  const restoreRemoved = async (wantPost: boolean, ids: string[], source: ArchiveSource) => {
+  const restoreRemoved = async (wantPost: boolean, ids: string[]) => {
     if (!post) return;
-    setWaybackNote("");
-    const lookup = { source, deleted: new Set(restore.deleted) };
-    setRestore((current) => ({ ...current, source, status: "loading" }));
-    // Keep the post if comments fail, and vice versa.
-    const [copy, found] = await Promise.allSettled([
-      wantPost ? archivedPost(post.id, lookup) : undefined,
-      archivedComments(ids, lookup),
-    ]);
-    const postFailed = copy.status === "rejected" &&
-      !(copy.reason instanceof ArchiveError && copy.reason.kind === "missing");
-    captureLayout();
-    setRestore((current) => {
-      const comments = new Map(current.comments);
-      const tried = new Set(current.tried);
+    const { deleted, loading, wayback } = beginRestore();
+    const comments = new Map(restore.comments);
+    let copy = restore.post;
+    let pullPushCount = restore.pullPushCount ?? 0;
+    let failed = false;
+    const missingPost = () => wantPost && !copy && !deleted.has(post.id);
+    const missingIds = () => ids.filter((id) => !comments.has(id) && !deleted.has(id));
+    for (const source of ARCHIVES) {
+      const remaining = missingIds();
+      if (!missingPost() && !remaining.length) break;
+      loading(source);
+      const lookup = { source, deleted };
+      const [saved, found] = await Promise.allSettled([
+        missingPost() ? archivedPost(post.id, lookup) : undefined,
+        archivedComments(remaining, lookup),
+      ]);
+      if (saved.status === "rejected") {
+        if (!(saved.reason instanceof ArchiveError && saved.reason.kind === "missing")) failed = true;
+      } else if (saved.value) {
+        copy = saved.value;
+        if (source === "PullPush") pullPushCount++;
+      }
       if (found.status === "fulfilled") {
         for (const [id, node] of found.value) comments.set(id, node);
-        for (const id of ids) tried.add(id);
+        if (source === "PullPush") pullPushCount += found.value.size;
+      } else failed = true;
+      // Show recovered text while the next archive is still being queried.
+      if ((copy || comments.size) && (missingPost() || missingIds().length)) {
+        captureLayout();
+        setRestore({
+          ...restore, source, status: "loading", post: copy, comments: new Map(comments),
+          tried: new Set([...restore.tried, ...comments.keys()]),
+        });
       }
-      const restored = copy.status === "fulfilled" ? copy.value : undefined;
-      const kept = restored ?? current.post;
-      const added = Number(Boolean(restored)) + comments.size - current.comments.size;
-      return {
-        source,
-        pullPushCount: source === "PullPush" ? (current.pullPushCount ?? 0) + added : current.pullPushCount,
-        deleted: lookup.deleted,
-        status: postFailed || found.status === "rejected" ? "unreachable"
-          : kept || comments.size ? "done" : "missing",
-        post: kept,
-        postTried: current.postTried || (wantPost && !postFailed),
-        comments,
-        tried,
-        show: true,
-      };
+    }
+    const wanted = new Set(missingIds());
+    if (missingPost()) wanted.add(post.id);
+    if (wanted.size) {
+      const snapshot = await wayback(wanted);
+      if (snapshot) {
+        if (missingPost() && !snapshot.post.removed && snapshot.post.body) copy = snapshot.post;
+        for (const { node } of allComments(snapshot.comments)) {
+          if (node.waybackAt && wanted.has(node.id)) comments.set(node.id, node);
+        }
+        if (missingPost() || missingIds().length) setWaybackNote("Wayback didn't capture all the missing text.");
+      }
+    }
+    captureLayout();
+    setRestore({
+      ...restore,
+      pullPushCount,
+      deleted,
+      status: copy || comments.size ? "done" : failed ? "unreachable" : "missing",
+      post: copy,
+      postTried: restore.postTried || wantPost,
+      comments,
+      tried: new Set([...restore.tried, ...ids]),
+      show: true,
     });
   };
 
-  const loadMoreRoot = (): Promise<void> => {
-    if (archiveOnly) return restoreThread(archiveLimit + ARCHIVE_MORE);
+  const loadMoreRoot = async (): Promise<void> => {
+    if (archiveOnly && post) {
+      const nextLimit = archiveLimit + ARCHIVE_MORE;
+      setStatus("more");
+      try {
+        showArchivedThread(await archivedThread(post, nextLimit), nextLimit, ARCHIVE_NAME);
+      } catch (err) {
+        toast(archiveMessage(err));
+        setStatus("idle");
+      }
+      return;
+    }
     const next = limit + 60;
     setLimit(next);
     setStatus("more");
@@ -1209,87 +1276,21 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
     </p>
   ) : null;
 
-  const threadLink = post?.permalink ?? pageUrl.href;
-  const restoreWayback = async (wantPost = false, ids: string[] = []) => {
-    setReadingWayback(true);
-    setWaybackNote("");
-    try {
-      const wanted = bodyLoaded && !archiveOnly
-        ? new Set(wantPost ? [postId, ...ids] : ids)
-        : undefined;
-      const page = await waybackThread(postId, threadLink, post?.createdAt, restore.deleted, wanted);
-      if (!wanted) {
-        if (archiveOnly && tree) {
-          const merged = addWaybackComments(tree, page.comments);
-          const fromWayback = (nodes: CommentNode[]) => allComments(nodes).filter(({ node }) => node.waybackAt).length;
-          const added = fromWayback(merged) - fromWayback(tree);
-          if (added) {
-            captureLayout();
-            setTree(merged);
-            setNotice("");
-          }
-          setWaybackNote(added ? `${plural(added, "comment")} from Wayback.` : "No additional comments in this snapshot.");
-        } else {
-          showArchivedThread(page, ARCHIVE_LIMIT);
-        }
-        return;
-      }
-      const copy = wantPost && !page.post.removed && page.post.body ? page.post : undefined;
-      const comments = new Map(restore.comments);
-      for (const { node } of allComments(page.comments)) {
-        if (node.waybackAt && wanted.has(node.id)) comments.set(node.id, node);
-      }
-      if (!copy && comments.size === restore.comments.size) {
-        setWaybackNote("Wayback didn't capture the missing text.");
-        return;
-      }
-      captureLayout();
-      setRestore({
-        ...restore,
-        status: "done",
-        post: copy ?? restore.post,
-        postTried: wantPost || restore.postTried,
-        comments,
-        tried: new Set([...restore.tried, ...ids]),
-        show: true,
-      });
-      setWaybackNote("Showing the text Wayback captured.");
-    } catch (error) {
-      setWaybackNote(error instanceof Error ? error.message : "Couldn't load Wayback.");
-    } finally {
-      setReadingWayback(false);
-    }
-  };
-  const calendarButton = (
-    <button
-      type="button"
-      className="btn is-text"
-      onClick={() => openUrl(waybackUrl(postId, threadLink))}
-    >
-      <Icon name="external" /> Open Wayback calendar
-    </button>
-  );
-  const backups = (tryPullPush?: () => void, wantPost = false, ids: string[] = []) => (
+  const calendar = (retryArchive?: () => void) => (
     <>
       <div className="archive-backups">
-        {tryPullPush && restore.source !== "PullPush" ? (
-          <button type="button" className="btn is-text" disabled={readingWayback} onClick={tryPullPush}>
-            Try PullPush
-          </button>
+        {retryArchive ? (
+          <button type="button" className="btn is-text" onClick={retryArchive}>Retry archive</button>
         ) : null}
-        {!post?.waybackAt ? (
-          <button type="button" className="btn is-text" disabled={readingWayback}
-            onClick={() => void restoreWayback(wantPost, ids)}>
-            {readingWayback ? "Reading Wayback…" : waybackNote ? "Retry Wayback" : "Try Wayback"}
-          </button>
-        ) : null}
-        {post?.waybackAt || waybackNote ? calendarButton : null}
+        <button
+          type="button"
+          className="btn is-text"
+          onClick={() => openUrl(waybackUrl(postId, threadLink))}
+        >
+          <Icon name="external" /> Open Wayback calendar
+        </button>
       </div>
-      {!post?.waybackAt ? (
-        <p className="archive-note" role="status">
-          {waybackNote || "Wayback receives the Reddit thread URL. Only captured text is shown."}
-        </p>
-      ) : null}
+      {waybackNote ? <p className="archive-note" role="status">{waybackNote}</p> : null}
     </>
   );
 
@@ -1303,17 +1304,16 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
         }`
       : `${removedCount} removed by the moderators`;
     const button = (label: string, onClick: () => void) => (
-      <button type="button" className="btn is-text" disabled={readingWayback} onClick={onClick}>
+      <button type="button" className="btn is-text" onClick={onClick}>
         {label}
       </button>
     );
-    const missingPost = Boolean(postRemoved && !restore.post && !restore.deleted.has(postId));
+    const missingPost = Boolean(postRemoved && post && !restore.post && !restore.deleted.has(post.id));
     const missingIds = removedIds.filter((id) =>
-      !restore.comments.has(id) && !restore.deleted.has(id) &&
-      (restore.tried.has(id) || restore.status === "unreachable"));
-    const tryPullPush = () => void restoreRemoved(missingPost, missingIds, "PullPush");
+      !restore.comments.has(id) && !restore.deleted.has(id) && restore.tried.has(id));
     const restoreButton = (label: string) =>
-      button(label, () => void restoreRemoved(missingPost && !restore.postTried, untried, ARCHIVE_NAME));
+      button(label, () => void restoreRemoved(missingPost && !restore.postTried, untried));
+    const retryMissing = () => void restoreRemoved(missingPost, missingIds);
     let icon: IconName = "shield";
     let message = lead;
     let failed = false;
@@ -1327,13 +1327,13 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
         break;
       case "unreachable":
         icon = "info";
-        message = `Couldn't reach ${restore.source}.`;
+        message = "Couldn't reach all archives.";
         failed = true;
-        actions = restore.source === "PullPush" ? button("Retry PullPush", tryPullPush) : restoreButton("Retry");
+        actions = button("Retry archive", retryMissing);
         break;
       case "missing":
         icon = "info";
-        message = `${restore.source} has no copy of ${
+        message = `No archived copy of ${
           !postRemoved
             ? "these comments"
             : restore.tried.size
@@ -1359,7 +1359,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
           restore.tried.size
             ? `${[...restore.tried].filter((id) => restore.comments.has(id)).length} of ${plural(restore.tried.size, "comment")}`
             : "",
-          restore.pullPushCount === undefined ? "" : `${restore.pullPushCount} from PullPush`,
+          !restore.pullPushCount ? "" : `${restore.pullPushCount} from PullPush`,
         ]
           .filter(Boolean)
           .join(" · ");
@@ -1388,11 +1388,10 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
           </div>
         </div>
         {restore.status === "idle" || restore.status === "loading" ? (
-          <p className="archive-note">
-            {restore.source === "PullPush" ? "PullPush receives only the missing IDs." : ARCHIVE_NOTE}
-          </p>
-        ) : restore.show && (missingPost || missingIds.length)
-          ? backups(tryPullPush, missingPost, missingIds) : null}
+          <p className="archive-note">{ARCHIVE_NOTE}</p>
+        ) : restore.show && waybackNote
+          ? calendar(restore.status !== "unreachable" && (missingPost || missingIds.length) ? retryMissing : undefined)
+          : null}
       </>
     );
   };
@@ -1400,11 +1399,10 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
   /** In place of the comments when Reddit refuses the whole thread. */
   const refusedPanel = () => {
     const removedBy = post?.removed && post.removed !== "author" ? post.removed : undefined;
-    const failed = restore.status === "missing" || restore.status === "unreachable";
+    const { status } = restore;
+    const failed = status === "missing" || status === "unreachable";
     const message = failed
-      ? restore.source === "PullPush"
-        ? restore.status === "missing" ? "PullPush has no copy of this thread." : "Couldn't reach PullPush."
-        : new ArchiveError(restore.status as ArchiveFailure).message
+      ? new ArchiveError(status).message
       : removedBy
         ? `This post was removed by ${removedBy === "reddit" ? "Reddit" : "the moderators"}, and Reddit no longer shows the thread.`
         : /\((403|404)\)|unavailable/.test(error)
@@ -1435,8 +1433,8 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
             <button
               type="button"
               className="btn is-tonal"
-              disabled={loading || readingWayback}
-              onClick={() => void restoreThread(ARCHIVE_LIMIT, restore.source)}
+              disabled={loading}
+              onClick={() => void restoreThread()}
             >
               {loading ? (
                 <>
@@ -1445,14 +1443,12 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
               ) : (
                 <>
                   <Icon name="archive" />
-                  {restore.status === "unreachable"
-                    ? restore.source === "PullPush" ? "Retry PullPush" : "Retry archive"
-                    : "Restore from archive"}
+                  {restore.status === "unreachable" ? "Retry archive" : "Restore from archive"}
                 </>
               )}
             </button>
           )}
-          {loading || readingWayback ? null : (
+          {loading ? null : (
             <button
               type="button"
               className="btn is-text"
@@ -1465,15 +1461,9 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
             </button>
           )}
         </div>
-        {failed ? (
-          !restore.deleted.has(postId) && post?.removed !== "author"
-            ? backups(() => void restoreThread(ARCHIVE_LIMIT, "PullPush"))
-            : null
-        ) : (
-          <p className="archive-note">
-            {restore.source === "PullPush" ? "PullPush receives this post's ID." : ARCHIVE_NOTE}
-          </p>
-        )}
+        {failed
+          ? waybackNote && calendar(status === "missing" ? restoreThread : undefined)
+          : <p className="archive-note">{ARCHIVE_NOTE}</p>}
       </div>
     );
   };
@@ -1754,7 +1744,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
               </button>
             </div>
           ) : null}
-          {archiveOnly && (post?.waybackAt || restore.source === "PullPush" || !tree?.length) ? backups() : null}
+          {archiveOnly && (post?.waybackAt || waybackNote || restore.source === "PullPush") ? calendar() : null}
           {tree && !tree.length && !(archiveOnly && notice) ? (
             <div className="comments-empty">
               {archiveOnly

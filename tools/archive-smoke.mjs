@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 
 // Restoring removed threads from Arctic Shift and the backups, against fixture
 // Reddit and fixture archive answers: nothing reaches the archive until the
-// button is pressed, and then only the IDs, without cookies or referrer.
+// button is pressed. Only Wayback needs the thread URL.
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright"
 );
@@ -91,6 +91,7 @@ await context.route(/^https:\/\/(www|old)\.reddit\.com\//, (route) => {
 
 const archive = [];
 let arcticOffline = false;
+let deletedComment = false;
 let goneTries = 0;
 await context.route(/^https:\/\/arctic-shift\.photon-reddit\.com\//, (route) => {
   const request = route.request();
@@ -115,7 +116,10 @@ await context.route(/^https:\/\/arctic-shift\.photon-reddit\.com\//, (route) => 
     return answer([]);
   }
   if (url.pathname === "/api/comments/ids")
-    return answer([t1("ca", "Restored comment text", { author: "commenter" }).data]);
+    return answer([
+      t1("ca", "Restored comment text", { author: "commenter" }).data,
+      ...(deletedComment ? [t1("cd", "[deleted]").data] : []),
+    ]);
   if (url.pathname === "/api/comments/tree" && url.searchParams.get("parent_id") === "t1_low")
     return answer([t1("low", "Low score", { replies: { kind: "Listing", data: { children: [t1("deep", "A reply from the archive", { parent_id: "t1_low" })] } } })]);
   if (url.pathname === "/api/comments/tree")
@@ -131,20 +135,20 @@ await context.route(/^https:\/\/arctic-shift\.photon-reddit\.com\//, (route) => 
 });
 
 const backups = [];
-let failBackup = true;
-await context.route("https://api.pullpush.io/**", (route) => {
+const firstBackup = Promise.withResolvers();
+let failBackup = false;
+let backupMissing = true;
+await context.route("https://api.pullpush.io/**", async (route) => {
   const request = route.request();
   const url = new URL(request.url());
   backups.push({ path: url.pathname, params: Object.fromEntries(url.searchParams), headers: request.headers() });
-  if (failBackup) {
-    failBackup = false;
-    return route.abort("failed");
-  }
+  if (backups.length === 1) await firstBackup.promise;
+  if (failBackup) return route.abort("failed");
   const data = url.searchParams.has("link_id")
     ? [t1("child", "Backup reply", { link_id: "t3_miss1", parent_id: "t3_miss1" }).data]
     : url.searchParams.get("ids") === "cd"
       ? [t1("cd", "Only on PullPush").data]
-      : [{ ...missing, selftext: "Backup post" }];
+      : backupMissing ? [] : [{ ...missing, selftext: "Backup post" }];
   return route.fulfill({
     contentType: "application/json",
     headers: { "Access-Control-Allow-Origin": "*" },
@@ -163,7 +167,7 @@ await context.route("https://archive.org/wayback/available**", (route) => {
   const thread = url.searchParams.get("url");
   lookups.push(thread);
   const timestamp = url.searchParams.has("timestamp") ? "20231115011515" : "20240102123456";
-  const target = lookups.length === 1 ? "https://trap.invalid/" : thread;
+  const target = backupMissing ? "https://trap.invalid/" : thread;
   return route.fulfill({
     headers: { "Access-Control-Allow-Origin": "*" },
     json: { archived_snapshots: { closest: {
@@ -221,15 +225,20 @@ try {
   await app.getByRole("button", { name: removed.title, exact: true }).click();
   const bar = detail.locator(".archive-bar");
   await bar.getByText("Removed by the moderators · 2 comments removed").waitFor();
-  await detail.getByText("Loads a saved copy from Arctic Shift, which sees this post's ID.").waitFor();
+  await detail.getByText(/Arctic Shift receives Reddit IDs.*PullPush.*Wayback/).waitFor();
   await detail.getByText("Still visible on Reddit").waitFor();
   await detail.getByText("Deleted by its author").waitFor();
   assert.equal(await detail.locator(".post-selftext").count(), 0, "the [removed] body gives way to the bar");
   await page.waitForTimeout(300);
   assert.deepEqual(archive, [], "nothing reaches the archive before the button is pressed");
+  assert.deepEqual(backups, []);
+  assert.deepEqual(lookups, []);
 
   await bar.getByRole("button", { name: "Restore from archive" }).click();
-  await bar.getByText("Restored from archive · 1 of 2 comments").waitFor();
+  await bar.getByText("Looking in PullPush…").waitFor();
+  await detail.getByText("Restored comment text").waitFor();
+  firstBackup.resolve();
+  await bar.getByText("Restored from archive · 2 of 2 comments · 1 from PullPush").waitFor();
   await detail.locator(".post-title", { hasText: "Original title" }).waitFor();
   await detail.locator(".post-selftext strong", { hasText: "body" }).waitFor();
   await detail.getByText(/^Archived copy · captured /).waitFor();
@@ -237,7 +246,7 @@ try {
   await restored.getByText("Restored comment text").waitFor();
   await restored.locator(".badge.archive").waitFor();
   await restored.getByText("commenter", { exact: true }).waitFor();
-  await detail.locator('.comment[data-cid="t1_cd"]').getByText("Not in the archive").waitFor();
+  await detail.locator('.comment[data-cid="t1_cd"]').getByText("Only on PullPush").waitFor();
   // The author's deletion stays, and was never asked for.
   await detail.locator('.comment[data-cid="t1_cc"]').getByText("Deleted by its author").waitFor();
   assert.deepEqual(
@@ -256,20 +265,11 @@ try {
   await bar.getByRole("button", { name: "Show archive copy" }).click();
   await detail.locator(".post-title", { hasText: "Original title" }).waitFor();
   assert.equal(archive.length, 2);
-  assert.deepEqual(backups, []);
-  assert.deepEqual(wayback, []);
-  await detail.getByRole("button", { name: "Try PullPush" }).click();
-  await bar.getByText("Couldn't reach PullPush.").waitFor();
-  await restored.getByText("Restored comment text").waitFor();
-  await detail.getByRole("button", { name: "Try Wayback" }).waitFor();
-  await bar.getByRole("button", { name: "Retry PullPush" }).click();
-  await detail.getByText("Only on PullPush").waitFor();
-  await restored.getByText("Restored comment text").waitFor();
-  await bar.getByText("Restored from archive · 2 of 2 comments · 1 from PullPush").waitFor();
+  assert.deepEqual(lookups, [], "PullPush completed the restoration");
   assert.deepEqual(backups.map((r) => [r.path, r.params.ids]), [
-    ["/reddit/search/comment/", "cd"], ["/reddit/search/comment/", "cd"],
+    ["/reddit/search/comment/", "cd"],
   ]);
-  assert.equal(await detail.getByRole("button", { name: "Try PullPush" }).count(), 0);
+  assert.equal(await detail.getByRole("button", { name: /Try PullPush|Try Wayback/ }).count(), 0);
 
   // A thread Reddit refuses: offered, the archive is down, then the retry works.
   archive.length = 0;
@@ -280,8 +280,8 @@ try {
   assert.deepEqual(archive, []);
   await panel.getByRole("button", { name: "Restore from archive" }).click();
   await panel.getByText("Couldn't reach the archive. Check your connection and try again.").waitFor();
-  await panel.getByRole("button", { name: "Try PullPush" }).waitFor();
-  await panel.getByRole("button", { name: "Try Wayback" }).waitFor();
+  assert.equal(backups.at(-1).params.ids, "gone1");
+  assert.deepEqual(lookups, ["https://www.reddit.com/r/test/comments/gone1/gone/"]);
   await panel.getByRole("button", { name: "Retry archive" }).click();
   await detail.getByText("Archived copy. Reddit no longer shows this thread, so voting and replying are off.").waitFor();
   await detail.getByText("The archived body").waitFor();
@@ -307,6 +307,8 @@ try {
   await detail.getByRole("button", { name: "Load more replies" }).click();
   await detail.getByText("A reply from the archive").waitFor();
   assert.ok(archive.some((r) => r.path === "/api/comments/tree" && r.params.parent_id === "t1_low"));
+  assert.equal(backups.length, 2);
+  assert.equal(lookups.length, 1);
 
   // Not in the archive: says so, and offers Reddit.
   await app.getByRole("button", { name: missing.title, exact: true }).click();
@@ -315,8 +317,8 @@ try {
   await none.getByText("The archive has no copy of this thread.").waitFor();
   await none.getByRole("button", { name: "Open on Reddit" }).waitFor();
   await none.getByRole("button", { name: "Retry Reddit" }).waitFor();
-  assert.deepEqual(lookups, []);
-  await none.getByRole("button", { name: "Try Wayback" }).click();
+  assert.equal(backups.at(-1).params.ids, "miss1");
+  assert.equal(lookups.length, 2);
   await none.getByText("Wayback has no readable copy of this thread.").waitFor();
   assert.deepEqual(wayback, []);
   const tab = context.waitForEvent("page");
@@ -325,12 +327,24 @@ try {
   await calendar.getByText("Wayback calendar").waitFor();
   assert.deepEqual(wayback, ["https://web.archive.org/web/*/https://www.reddit.com/r/test/comments/miss1/missing/"]);
   await calendar.close();
-  await none.getByRole("button", { name: "Try PullPush" }).click();
+  // A deletion recorded by the first archive must stop the fallback.
+  deletedComment = true;
+  await app.getByRole("button", { name: removed.title, exact: true }).click();
+  await bar.getByRole("button", { name: "Restore from archive" }).click();
+  await bar.getByText("Restored from archive · 1 of 2 comments").waitFor();
+  await detail.locator('.comment[data-cid="t1_cd"]').getByText("Not in the archive").waitFor();
+  assert.equal(backups.length, 3);
+  assert.equal(lookups.length, 2);
+
+  // A partial PullPush discussion gets additional Wayback replies automatically.
+  backupMissing = false;
+  await app.getByRole("button", { name: missing.title, exact: true }).click();
+  await none.getByRole("button", { name: "Restore from archive" }).click();
   await detail.getByText("Backup post", { exact: true }).waitFor();
   await detail.getByText("Backup reply").waitFor();
   await detail.getByText(/PullPush copy/).waitFor();
   assert.equal(await detail.locator(".comment .vote-btn").count(), 0);
-  assert.deepEqual(backups.slice(2).map((r) => [r.path, r.params.ids ?? r.params.link_id]), [
+  assert.deepEqual(backups.slice(3).map((r) => [r.path, r.params.ids ?? r.params.link_id]), [
     ["/reddit/search/submission/", "miss1"],
     ["/reddit/search/comment/", "t3_miss1"],
   ]);
@@ -338,7 +352,6 @@ try {
     assert.equal(headers.cookie, undefined);
     assert.equal(headers.referer, undefined);
   }
-  await detail.getByRole("button", { name: "Try Wayback" }).click();
   await detail.getByText("Old reply").waitFor();
   await detail.getByText("Backup reply").waitFor();
   await detail.getByText("Backup post", { exact: true }).waitFor();
@@ -346,9 +359,9 @@ try {
 
   // Restore individual removals, trying an earlier capture for a missing comment.
   arcticOffline = true;
+  failBackup = true;
   await app.getByRole("button", { name: removed.title, exact: true }).click();
   await bar.getByRole("button", { name: "Restore from archive" }).click();
-  await detail.getByRole("button", { name: "Try Wayback" }).click();
   await detail.getByText("Restored Wayback post").waitFor();
   await detail.locator('.comment[data-cid="t1_cd"] .wayback-text').getByText(/Captured comment/).waitFor();
   await detail.locator('.comment[data-cid="t1_cd"] .badge').getByText("WAYBACK").waitFor();
@@ -358,12 +371,11 @@ try {
   await detail.locator(".post-title", { hasText: removed.title }).waitFor();
   await bar.getByRole("button", { name: "Show archive copy" }).click();
   await detail.getByText("Restored Wayback post").waitFor();
-  assert.equal(lookups.length, 4);
-  assert.deepEqual(lookups.slice(2), Array(2).fill("https://www.reddit.com/r/test/comments/rem1/removed/"));
+  assert.equal(lookups.length, 5);
+  assert.deepEqual(lookups.slice(3), Array(2).fill("https://www.reddit.com/r/test/comments/rem1/removed/"));
 
   await app.getByRole("button", { name: missing.title, exact: true }).click();
   await none.getByRole("button", { name: "Restore from archive" }).click();
-  await none.getByRole("button", { name: "Try Wayback" }).click();
   await detail.getByText("Old post text").waitFor();
   await detail.getByText("Old comment", { exact: true }).waitFor();
   await detail.getByText("writer", { exact: true }).waitFor();
@@ -371,10 +383,27 @@ try {
   await detail.getByText(/Wayback snapshot · text only/).waitFor();
   assert.equal(await detail.locator(".comment .vote-btn").count(), 0);
   assert.equal(await detail.getByRole("button", { name: "Reply to post" }).count(), 0);
+
+  // Denying the optional grant leaves the earlier results usable and sends no URL.
+  arcticOffline = false;
+  deletedComment = false;
+  const beforeDenial = lookups.length;
+  await app.evaluate(() => { chrome.permissions.request = async () => false; });
+  await app.getByRole("button", { name: removed.title, exact: true }).click();
+  await bar.getByRole("button", { name: "Restore from archive" }).click();
+  await detail.getByText(/Wayback access was declined/).waitFor();
+  await restored.getByText("Restored comment text").waitFor();
+  assert.equal(backups.at(-1).params.ids, "cd");
+  assert.equal(lookups.length, beforeDenial);
+  failBackup = false;
+  await detail.getByRole("button", { name: "Retry archive" }).click();
+  await bar.getByText("Restored from archive · 2 of 2 comments · 1 from PullPush").waitFor();
+  assert.equal(archive.at(-1).params.ids, "cd");
+  assert.equal(lookups.length, beforeDenial);
   assert.deepEqual(leaks, []);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: Arctic Shift and PullPush recovery, Wayback text in live and read-only threads, earlier capture, inert HTML, deleted content skipped, external calendar fallback.",
+    "PASS: automatic archive fallback, progressive recovery, Wayback text in live and read-only threads, earlier capture, inert HTML, deletions, permission denial, retry and calendar.",
   );
 } catch (error) {
   await page.screenshot({ path: resolve(out, "archive-smoke-failure.png"), fullPage: true }).catch(() => {});

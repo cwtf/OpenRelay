@@ -88,14 +88,24 @@ function parseCapture(html: string, thread: string, id: string, at: number, dele
   return { post, comments, moreComments: false };
 }
 
+/** Request optional access during the restore tap. Only send the URL if a gap remains. */
+export function prepareWayback(
+  postId: string, permalink: string | undefined, createdAt: number | undefined,
+  deleted: ReadonlySet<string>,
+) {
+  const allowed = readerHost().allowWayback?.().catch(() => false) ?? true;
+  return async (wanted?: ReadonlySet<string>) => {
+    if (!(await allowed))
+      throw new Error("Wayback access was declined. You can still open the calendar.");
+    return waybackThread(postId, permalink, createdAt, deleted, wanted);
+  };
+}
+
 /** Try the latest capture, then one near publication if the requested text is missing. */
-export async function waybackThread(
+async function waybackThread(
   postId: string, permalink: string | undefined, createdAt: number | undefined,
   deleted: ReadonlySet<string>, wanted?: ReadonlySet<string>,
 ): Promise<PostResponse> {
-  const host = readerHost();
-  if (host.allowWayback && !(await host.allowWayback().catch(() => false)))
-    throw new Error("Wayback access was declined. You can still open the calendar.");
   const thread = waybackThreadUrl(postId, permalink);
   const id = "t3_" + postId.replace(/^t3_/, "");
   const signal = AbortSignal.timeout(30000);
