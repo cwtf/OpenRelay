@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { foreignLanguage, translate } from "./translate.ts";
+import { foreignLanguage, needsTranslation, translate } from "./translate.ts";
 
 test("translation sends only selected text and preserves long input across requests", async () => {
   const body = "Un café.\n\n".repeat(500) + "😀";
@@ -30,4 +30,23 @@ test("local translation hint ignores undetermined and same-language variants", (
   assert.equal(foreignLanguage("en", "en-GB"), false);
   assert.equal(foreignLanguage("zh-CN", "zh-Hans"), false);
   assert.equal(foreignLanguage("es", "en-US"), true);
+});
+
+test("the bundled detector finds foreign replies without a browser language API", async () => {
+  const chinese = "唐朝的皇帝都不知道他有这么多土地吧";
+  assert.equal(await needsTranslation(chinese, "en-US"), true);
+  assert.equal(await needsTranslation(chinese, "zh-Hant"), false);
+  assert.equal(await needsTranslation("這個問題要怎麼解決呢？", "en"), true);
+  assert.equal(await needsTranslation("この写真はとてもきれいですね。", "en"), true);
+  assert.equal(await needsTranslation("Hola, ¿cómo estás? Espero que tengas un buen día.", "en"), true);
+  assert.equal(await needsTranslation("This is written in English and needs no translation.", "en-GB"), false);
+  for (const text of ["OK", "😂", "[deleted]", "https://example.org/random/video", "Hello there! 你好世界！"])
+    assert.equal(await needsTranslation(text, "en"), false, text);
+});
+
+test("translation hints respect the host and fall back when detection fails", async () => {
+  const text = "这是一个测试";
+  assert.equal(await needsTranslation(text, "en", async () => "en-US"), false);
+  assert.equal(await needsTranslation(text, "en", async () => undefined), true);
+  assert.equal(await needsTranslation(text, "en", async () => { throw new Error("unavailable"); }), true);
 });

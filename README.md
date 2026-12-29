@@ -165,7 +165,7 @@ To set an estimated dollar cap, enter the highest price per million tokens acros
 
 After setting up AI chat, open **Settings → Translation** and choose a language under **Translate to**. The default follows the browser or app language. Turn on **Show original alongside translation** to keep both versions visible.
 
-A **Translate** shortcut appears beside the post title or in the comment header when the browser reliably detects a different language from your **Translate to** setting. Detection happens locally. For short replies, mixed-language text, or anything without a shortcut, choose **Translate** from the actions menu. Tap **Original** in the header or **Show original** in the menu to switch back. Translated text is plain text. Use the original for clickable links, formatting and media.
+A **Translate** shortcut appears beside the post title or in the comment header when OpenRelay detects a language different from your **Translate to** setting. Detection happens on your device. Android and desktop use a bundled language detector, and the browser extensions use it when the browser has no reliable answer. For short replies, mixed-language text, or anything without a shortcut, choose **Translate** from the actions menu. Tap **Original** in the header or **Show original** in the menu to switch back. Translated text is plain text. Use the original for clickable links, formatting and media.
 
 Only tapping Translate sends the selected post title and text or the individual comment to your configured provider. Translation excludes chat history and other replies. Long items may take several requests, and cancelling cannot undo charges for requests already sent. The reader caches up to 100 translations in memory and clears them when you disconnect or reload.
 
@@ -278,7 +278,7 @@ npm ci
 npm run check
 ```
 
-This runs TypeScript, 329 unit tests, and the production build (**dist/** for Chrome, **dist-firefox/** for Firefox). Reload the extension in Chrome after rebuilding.
+This runs TypeScript, 331 unit tests, and the production build (**dist/** for Chrome, **dist-firefox/** for Firefox). Reload the extension in Chrome after rebuilding.
 
 An additional Chromium test loads the **real built extension** into an isolated browser profile and uses deterministic Reddit HTML/JSON fixtures. With Playwright and its Chromium installed:
 

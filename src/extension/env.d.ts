@@ -5,9 +5,6 @@ type MessageSender = {
 };
 
 declare const chrome: {
-  i18n?: {
-    detectLanguage(text: string): Promise<{ isReliable: boolean; languages: { language: string; percentage: number }[] }>;
-  };
   runtime: {
     id: string;
     getURL(path: string): string;

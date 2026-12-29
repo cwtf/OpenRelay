@@ -218,9 +218,9 @@ try {
   assert.equal(await postShortcut.innerText(), "Translate");
   assert.equal(await app.locator(".post-selftext .translate-pill").count(), 0);
   const comment = app.locator('[data-cid="t1_c1"]');
-  // Chromium marks this short reply unreliable. The menu still works, including after Show original.
+  // The bundled detector recognizes this reply even when Chromium is unsure.
   async function translateFromMenu() {
-    assert.equal(await comment.locator(".translate-pill").count(), 0);
+    await comment.locator(".comment-head .translate-pill").waitFor();
     await comment.getByRole("button", { name: "Comment actions" }).click();
     assert.equal(await app.locator(".sheet").getByText("Translation settings").count(), 0);
     await app.locator(".sheet").getByText("Translate to French", { exact: true }).click();
@@ -293,8 +293,21 @@ try {
     permalink: post.permalink + "c2/",
     body: "I tried LTE overnight. My phone used much less power after I turned off the wireless connection and closed all my other applications.",
   };
-  comments.data.children.push({ kind: "t1", data: longReply });
+  // Simulate the app hosts, which have no extension language detector.
+  await app.evaluate(() => { chrome.i18n.detectLanguage = undefined; });
+  const beforeDetection = calls.length;
+  comments.data.children.push({ kind: "t1", data: longReply },
+    { kind: "t1", data: { ...longReply, id: "c3", name: "t1_c3", body: "唐朝的皇帝都不知道他有这么多土地吧" } },
+    { kind: "t1", data: { ...longReply, id: "c4", name: "t1_c4", body: "OK" } });
   await button("Refresh comments").click();
+  await app.locator('[data-cid="t1_c3"] .comment-head .translate-pill').waitFor();
+  const unsure = app.locator('[data-cid="t1_c4"]');
+  assert.equal(await unsure.locator(".translate-pill").count(), 0);
+  await unsure.getByRole("button", { name: "Comment actions" }).click();
+  await app.locator(".sheet").getByText("Translate to French", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await app.locator(".sheet").waitFor({ state: "detached" });
+  assert.equal(calls.length, beforeDetection);
   const second = app.locator('[data-cid="t1_c2"]');
   const shortcut = second.locator(".comment-head").getByRole("button", { name: "Translate to French" });
   await shortcut.waitFor();
@@ -308,7 +321,7 @@ try {
   await second.getByRole("button", { name: "Show original" }).click();
   await second.getByText("J’ai essayé la LTE.").waitFor({ state: "detached" });
   await shortcut.waitFor();
-  comments.data.children.pop();
+  comments.data.children.splice(1);
   await fab.click();
   await answer.getByRole("button", { name: /\[3\] View post/ }).click();
   await app.getByText("My battery did not improve.", { exact: true }).first().waitFor();

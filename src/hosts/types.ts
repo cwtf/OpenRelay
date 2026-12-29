@@ -231,6 +231,8 @@ export type ReaderView = HostChannel & {
 };
 
 export type ReaderHost = {
+  /** A reliable on-device language hint, when the host provides one. */
+  detectLanguage?(text: string): Promise<string | undefined>;
   /** The extension needs a user gesture. Native readers fetch the replay outside the WebView. */
   allowWayback?(): Promise<boolean>;
   fetchWayback?(url: string): Promise<string>;

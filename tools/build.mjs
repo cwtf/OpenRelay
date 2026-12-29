@@ -63,6 +63,8 @@ await copyFile(
 await cp(resolve(root, "public/icons"), resolve(root, "dist/icons"), {
   recursive: true,
 });
+// The native apps also ship the reader's assets directory.
+await copyFile(resolve(root, "node_modules/eld/LICENSE"), resolve(root, "dist/assets/eld-license.txt"));
 const mediabunny = JSON.parse(
   await readFile(resolve(root, "node_modules/mediabunny/package.json"), "utf8"),
 );

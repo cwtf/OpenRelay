@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { readerHost } from "../../hosts/reader";
 import { completion, savedConfig, type AIConfig } from "../lib/ai";
-import { foreignLanguage, translate, type Translation } from "../lib/translate";
+import { needsTranslation, translate, type Translation } from "../lib/translate";
 import { readJson, writeJson } from "../lib/storage";
 import { decodeEntities } from "../lib/markdownParser";
 import { Icon } from "./Icon";
@@ -74,16 +74,9 @@ export function useTranslation(body: string, title = "") {
     setDetected("");
     if (!key) return;
     let ignore = false;
-    // Extension detection runs locally. The menu remains available for uncertain or unsupported languages.
-    const api = typeof chrome !== "undefined" && chrome.i18n;
-    if (api && api.detectLanguage) {
-      void api.detectLanguage((title + "\n" + body).slice(0, 1000)).then(info => {
-        const first = info.languages[0];
-        // A single unreliable guess can still account for 100% of a short reply.
-        if (!ignore && info.isReliable && first && first.percentage >= 80 && foreignLanguage(first.language, target))
-          setDetected(key);
-      }).catch(() => {});
-    }
+    void needsTranslation(title + "\n" + body, target, host.detectLanguage).then(show => {
+      if (!ignore && show) setDetected(key);
+    }).catch(() => {}); // Manual translation remains available if detection fails.
     return () => { ignore = true; job.current?.abort(); job.current = null; };
   }, [key, title, body, target]);
 

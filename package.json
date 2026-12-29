@@ -16,6 +16,7 @@
     "node": ">=24"
   },
   "dependencies": {
+    "eld": "2.1.1",
     "hls.js": "1.7.4",
     "mediabunny": "1.66.7",
     "react": "19.3.0",

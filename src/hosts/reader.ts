@@ -30,6 +30,9 @@ export function readerHost(): ReaderHost {
 }
 
 type ChromeApi = {
+  i18n?: {
+    detectLanguage?(text: string): Promise<{ isReliable: boolean; languages: { language: string; percentage: number }[] }>;
+  };
   storage?: {
     local?: {
       get(keys: string[] | string | null): Promise<Record<string, unknown>>;
@@ -391,6 +394,12 @@ function extensionHost(): ReaderHost {
   const cloud = extensionCloud(api);
   return {
     name: "extension",
+    async detectLanguage(text) {
+      const info = await api?.i18n?.detectLanguage?.(text);
+      const first = info?.languages[0];
+      return info?.isReliable && first && first.percentage >= 80 && first.language !== "und"
+        ? first.language : undefined;
+    },
     allowWayback: async () =>
       api?.permissions?.request({ origins: ["https://web.archive.org/*"] }) ?? false,
     allowAI: async (origin) => {

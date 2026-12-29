@@ -1,4 +1,5 @@
 import type { Complete } from "./ai.ts";
+import type { ReaderHost } from "../../hosts/types.ts";
 
 export type Translation = { title: string; body: string; language: string };
 
@@ -41,4 +42,21 @@ Keep empty fields empty. Leave text already in the target language unchanged.`;
 export function foreignLanguage(code: string, target: string) {
   const source = code.toLowerCase().split("-")[0];
   return !!source && source !== "und" && source !== target.toLowerCase().split("-")[0];
+}
+
+export async function needsTranslation(text: string, target: string, detect?: ReaderHost["detectLanguage"]) {
+  const sample = text.slice(0, 1000);
+  if (!/\p{L}/u.test(sample)) return false;
+  const language = await detect?.(sample).catch(() => undefined);
+  if (language) return foreignLanguage(language, target);
+
+  // Only load the bundled model when the host has no confident answer.
+  const { eld } = await import("eld/extrasmall");
+  eld.enableTextCleanup(true);
+  const result = eld.detect(sample);
+  if (!result.isReliable() || !foreignLanguage(result.language, target)) return false;
+  // Leave close calls between the target and another language to the menu.
+  const scores = result.getScores();
+  const targetCode = target.toLowerCase().split("-")[0]!;
+  return scores[result.language]! - (scores[targetCode] ?? 0) >= 0.1;
 }
