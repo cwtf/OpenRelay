@@ -213,8 +213,10 @@ try {
   }
   assert.equal(await app.locator(".translate-pill").count(), 0);
   await inSettings(() => language.selectOption("fr"));
-  const postShortcut = app.locator(".post-selftext").getByText("Translate to French");
+  const postShortcut = app.locator(".post-title-row").getByRole("button", { name: "Translate to French" });
   await postShortcut.waitFor();
+  assert.equal(await postShortcut.innerText(), "Translate");
+  assert.equal(await app.locator(".post-selftext .translate-pill").count(), 0);
   const comment = app.locator('[data-cid="t1_c1"]');
   // Chromium marks this short reply unreliable. The menu still works, including after Show original.
   async function translateFromMenu() {
@@ -227,7 +229,7 @@ try {
   await comment.getByText("J’ai essayé la LTE.").waitFor();
   assert.equal(calls.length, 4);
   assert.deepEqual(JSON.parse(calls[3].body.input[0].content), { title: "", body: "I tried LTE overnight." });
-  await comment.getByText("Show original").click();
+  await comment.locator(".comment-head").getByRole("button", { name: "Show original" }).click();
   await comment.getByText("I tried LTE overnight.").waitFor();
   await translateFromMenu();
   await comment.getByText("J’ai essayé la LTE.").waitFor();
@@ -285,6 +287,28 @@ try {
   assert.equal(JSON.parse(calls.at(-1).body.input[0].content).quotedText, "I tried LTE overnight.");
   await button("Cancel").click();
   await app.locator(".sheet").waitFor({ state: "detached" });
+  // A longer reply is detectable. The shortcut belongs to its header alone.
+  const longReply = {
+    ...comments.data.children[0].data, id: "c2", name: "t1_c2", author: "battery_researcher",
+    permalink: post.permalink + "c2/",
+    body: "I tried LTE overnight. My phone used much less power after I turned off the wireless connection and closed all my other applications.",
+  };
+  comments.data.children.push({ kind: "t1", data: longReply });
+  await button("Refresh comments").click();
+  const second = app.locator('[data-cid="t1_c2"]');
+  const shortcut = second.locator(".comment-head").getByRole("button", { name: "Translate to French" });
+  await shortcut.waitFor();
+  // Move the chat button dragged earlier off the second reply's header.
+  for (let i = 0; i < 5; i++) await fab.press("ArrowDown");
+  assert.equal(await second.locator(".comment-body .translate-pill").count(), 0);
+  assert.ok(await second.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await shortcut.click();
+  await second.getByText("J’ai essayé la LTE.").waitFor();
+  assert.deepEqual(JSON.parse(calls.at(-1).body.input[0].content), { title: "", body: longReply.body });
+  await second.getByRole("button", { name: "Show original" }).click();
+  await second.getByText("J’ai essayé la LTE.").waitFor({ state: "detached" });
+  await shortcut.waitFor();
+  comments.data.children.pop();
   await fab.click();
   await answer.getByRole("button", { name: /\[3\] View post/ }).click();
   await app.getByText("My battery did not improve.", { exact: true }).first().waitFor();

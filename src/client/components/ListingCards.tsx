@@ -229,12 +229,13 @@ export const CommentCard = ({
         </button>
         <span className="dot">·</span>
         <Time at={comment.createdAt} />
+        {translation.shortcut}
       </div>
       <ModBlock mod={comment.mod} />
       <div className="list-body">
         {translation.translated}
         {translation.original && <ReaderMarkdown source={comment.body} media={comment.media} />}
-        {translation.controls}
+        {translation.status}
       </div>
       {children}
     </article>

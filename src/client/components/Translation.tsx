@@ -118,13 +118,15 @@ export function useTranslation(body: string, title = "") {
   const menu = (close: () => void) => key ?
     <SheetItem icon="translate" label={label} onClick={() => { close(); void toggle(); }} />
     : null;
-  const showButton = detected === key || result || current?.busy;
-  const controls = key && (showButton || current?.error) ? <div className="translation-controls" aria-live="polite">
+  const shortcut = key && (detected === key || result || current?.busy) ? (
+    <button type="button" className="translate-pill" aria-label={label} title={label} onClick={toggle}>
+      <Icon name="translate" size={16} />
+      {result ? "Original" : current?.busy ? "Cancel" : "Translate"}
+    </button>
+  ) : null;
+  const status = current ? <div className="translation-controls" aria-live="polite">
     {result ? <span><Icon name="translate" size={16} /> AI translated{result.language && result.language !== "und" ? " from " + name(result.language) : ""}</span>
       : current?.busy ? <span>Translating…</span> : current?.error ? <span role="alert">{current.error}</span> : null}
-    {showButton && <button type="button" className={result || current?.busy ? "translation-link" : "translate-pill"} onClick={toggle}>
-      {!result && !current?.busy && <Icon name="translate" size={16} />}{label}
-    </button>}
   </div> : null;
   // Provider output is inert text. Only original Markdown may create links or load media.
   const text = result?.body ? <div className="md translation-text" lang={target} dir="auto">{result.body}</div> : null;
@@ -133,6 +135,6 @@ export function useTranslation(body: string, title = "") {
     ? <div className="md"><details className="md-details" onClick={e => e.stopPropagation()}>
         <summary>Show translation with spoilers</summary>{text}
       </details></div> : text;
-  return { result, original: !result || prefs.both, menu, controls, translated };
+  return { result, original: !result || prefs.both, menu, shortcut, status, translated };
 }
 export type TranslationMenu = ReturnType<typeof useTranslation>["menu"];

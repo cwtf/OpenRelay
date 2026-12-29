@@ -1,28 +1,35 @@
-.translate-pill, .translation-controls, .translation-controls span, .translation-link {
+.post-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 10px;
+}
+.post-title-row > div {
+  flex: 1 1 10em;
+  min-width: 0;
+}
+.comment-head.has-translation { flex-wrap: wrap; }
+.list-info .translate-pill { margin-inline-start: auto; }
+.translate-pill, .translation-controls, .translation-controls span {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: calc(13px * var(--ts));
-}
-.translate-pill, .translation-link {
-  color: var(--primary);
-  font-weight: 600;
-  min-height: 32px;
-  padding: 4px 0;
+  font-size: calc(12px * var(--ts));
 }
 .translate-pill {
+  font-weight: 600;
+  min-height: 32px;
   background: var(--primary-soft);
   color: var(--on-primary-soft);
-  padding: 5px 11px;
+  padding: 5px 10px;
   border-radius: 20px;
 }
-.translate-pill:hover, .translation-link:hover { text-decoration: underline; }
+.translate-pill:hover { text-decoration: underline; }
 .translation-controls {
   flex-wrap: wrap;
   color: var(--text-2);
   margin-top: 5px;
 }
-.translation-controls span { font-size: calc(12px * var(--ts)); }
 .translation-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 .translation-text + .md, .post-title + .post-title.translation-original {
   border-inline-start: 2px solid var(--divider);

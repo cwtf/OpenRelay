@@ -165,7 +165,7 @@ To set an estimated dollar cap, enter the highest price per million tokens acros
 
 After setting up AI chat, open **Settings → Translation** and choose a language under **Translate to**. The default follows the browser or app language. Turn on **Show original alongside translation** to keep both versions visible.
 
-A **Translate** shortcut appears below a post or comment when the browser reliably detects a different language from your **Translate to** setting. Detection happens locally. For short replies, mixed-language text, or anything without a shortcut, choose **Translate** from the actions menu. **Show original** switches back instantly. Translated text is plain text. Use the original for clickable links, formatting and media.
+A **Translate** shortcut appears beside the post title or in the comment header when the browser reliably detects a different language from your **Translate to** setting. Detection happens locally. For short replies, mixed-language text, or anything without a shortcut, choose **Translate** from the actions menu. Tap **Original** in the header or **Show original** in the menu to switch back. Translated text is plain text. Use the original for clickable links, formatting and media.
 
 Only tapping Translate sends the selected post title and text or the individual comment to your configured provider. Translation excludes chat history and other replies. Long items may take several requests, and cancelling cannot undo charges for requests already sent. The reader caches up to 100 translations in memory and clears them when you disconnect or reload.
 

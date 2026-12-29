@@ -165,7 +165,7 @@ export const CommentRow = memo(
           />
         ) : null}
         {d > 0 ? <span className="comment-rail" /> : null}
-        <div className="comment-head">
+        <div className={translation.shortcut ? 'comment-head has-translation' : 'comment-head'}>
           <span className={authorClass}>{node.author}</span>
           {node.isSubmitter ? <span className="badge">OP</span> : null}
           {node.distinguished === 'moderator' ? (
@@ -219,6 +219,7 @@ export const CommentRow = memo(
               +{hiddenCount || '…'}
             </span>
           ) : null}
+          {translation.shortcut}
           <button
             type="button"
             className="comment-more"
@@ -242,7 +243,7 @@ export const CommentRow = memo(
               {translation.original && (node.waybackAt
                 ? <div className="md wayback-text">{node.body}</div>
                 : <Markdown source={node.body} media={node.media} />)}
-              {translation.controls}
+              {translation.status}
               {restoreControl}
             </>
           )}

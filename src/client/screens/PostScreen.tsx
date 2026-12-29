@@ -1202,10 +1202,16 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
         />
       ))
     : undefined;
-  const heading = <>
+  const titles = <>
     {translation.result && <h1 className="post-title" dir="auto">{translation.result.title}</h1>}
     {translation.original && <h1 className="post-title translation-original">{shown?.title}</h1>}
   </>;
+  const heading = translation.shortcut ? (
+    <div className="post-title-row">
+      <div>{titles}</div>
+      {translation.shortcut}
+    </div>
+  ) : titles;
   const capturedAt = shown?.capturedAt;
   const captured = capturedAt ? (
     <p className="archive-captured">
@@ -1520,7 +1526,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
                 ))}
               </section>
             ) : null}
-            {translation.controls && <section className="post-selftext">{translation.controls}</section>}
+            {translation.status && <section className="post-selftext">{translation.status}</section>}
             {postRemoved ? restoreControl(shown.id) : null}
             {/* Relay's row of circles under the post: score, comments, reply,
                 share. View on Reddit lives in the post actions sheet. */}
