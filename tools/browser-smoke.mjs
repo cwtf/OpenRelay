@@ -649,11 +649,73 @@ try {
   assert.equal(uploads.length, uploadsBefore + 1);
   assert.ok(uploads.at(-1).body.includes('filename="image.png"'));
   // r/test allows animated uploads but not Giphy IDs. Use the preserved GIF.
-  await box.fill("");
+  await box.fill("First\n\nLast");
+  await box.evaluate((el) => el.setSelectionRange(5, 5));
   await app.getByRole("button", { name: "Saved GIFs and images" }).click();
+  const expand = app.locator(".reply-saved-head").getByRole("button", { name: "Expand" });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expand.click();
+  assert.ok(await box.isHidden());
+  assert.ok(await app.locator(".reply-saved").evaluate((grid) =>
+    grid.clientHeight > 200 && grid.scrollWidth <= grid.clientWidth));
+  await app.locator(".reply-saved-head").getByRole("button", { name: "Restore" }).click();
+  assert.ok(await box.isVisible());
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expand.click();
+  await page.keyboard.press("Escape");
+  await expand.waitFor();
+  await expand.click();
   await app.getByRole("button", { name: "Add this GIF" }).click();
   await app.waitForFunction(() => document.querySelector("textarea")?.value.includes("![gif]("));
   assert.ok(uploads.at(-1).body.includes('filename="image.gif"'));
+  const draft = await box.inputValue();
+  assert.match(draft, /^First\n\n!\[gif\]\([^)]+\)\n\nLast$/);
+  const move = app.getByRole("button", { name: "Move GIF" });
+  await move.click();
+  await app.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.equal(await box.inputValue(), draft);
+  await move.click();
+  await box.press("Control+End");
+  await app.getByRole("button", { name: "Move here" }).click();
+  assert.equal(await box.inputValue(), `First\n\nLast\n\n${draft.split("\n")[2]}\n\n`);
+  // The thumbnail targets a character in the real, scrolled textarea.
+  const handle = app.locator(".reply-drag-handle");
+  const startDrag = async () => {
+    await handle.hover();
+    await page.mouse.down();
+    const bounds = await box.boundingBox();
+    await page.mouse.move(bounds.x + 15, bounds.y + 19, { steps: 5 });
+    await app.locator(".reply-drop-marker").waitFor({ timeout: 3000 });
+  };
+  const beforeDrag = await box.inputValue();
+  await startDrag();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.equal(await box.inputValue(), beforeDrag);
+  await startDrag();
+  await page.mouse.up();
+  const token = draft.split("\n")[2];
+  assert.equal(await box.inputValue(), `${token}\n\nFirst\n\nLast\n\n`);
+  const longText = "A long paragraph of reply text. ".repeat(100);
+  await box.fill(`${token}\n\n${longText}`);
+  await box.evaluate((el) => { el.scrollTop = 0; });
+  const touch = await context.newCDPSession(page);
+  const thumb = await handle.boundingBox();
+  const editor = await box.boundingBox();
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart",
+    touchPoints: [{ x: thumb.x + 20, y: thumb.y + 20 }] });
+  await app.locator(".reply-drag-ghost").waitFor({ timeout: 3000 });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchMove",
+    touchPoints: [{ x: editor.x + 80, y: editor.y + editor.height - 12 }] });
+  await app.waitForFunction(() => document.querySelector("textarea").scrollTop > 80, null, { timeout: 3000 });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await touch.detach();
+  const dropped = await box.inputValue();
+  assert.ok(dropped.indexOf(token) > 0);
+  assert.equal(dropped.replace(`\n\n${token}\n\n`, ""), longText);
+  await box.fill(beforeDrag);
+  await app.locator(".reply-media-row").getByRole("button", { name: "Remove" }).click();
+  assert.equal((await box.inputValue()).trim(), "First\n\nLast");
   await box.fill("");
   // Manage, in the composer's Saved panel, opens the saved list in the
   // composer's order (newest first): filter, reorder, remove.

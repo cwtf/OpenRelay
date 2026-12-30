@@ -17,6 +17,8 @@ import { Avatar } from "../screens/FeedScreen";
 import { isLemmyName } from "../lib/hybrid";
 import { fetchAbout, runAction, site, uploadImage } from "../lib/api";
 import { Markdown } from "../lib/markdown";
+import { insertMedia, replyMedia, repositionMedia, type ReplyMedia } from "../lib/replyMedia";
+import { startMediaDrag } from "../lib/replyMediaDrag";
 import { applyFormat, type FormatKind } from "../lib/markdownFormat";
 import { promptLogin, toast } from "../lib/platform";
 import { mediaAccess } from "../lib/offline";
@@ -146,6 +148,21 @@ export const ReplySheet = ({
   const saved = useSavedMedia();
   useSyncExternalStore(subscribeCopies, copyVersion);
   const [showSaved, setShowSaved] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [moving, setMoving] = useState<ReplyMedia>();
+  const attachments = replyMedia(text);
+  useEffect(() => {
+    if (!expanded && !moving) return;
+    // Handle Escape before the sheet dismisses the whole draft.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setExpanded(false);
+      setMoving(undefined);
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [expanded, moving]);
   const message = parentId.startsWith("t4_") && !editing;
   const assist = useWritingAssist({
     kind: editing?.id.startsWith("t3_") ? "post" : "reply",
@@ -196,21 +213,22 @@ export const ReplySheet = ({
     return [el?.selectionStart ?? text.length, el?.selectionEnd ?? text.length] as const;
   };
 
-  /** Puts `markdown`, on its own line, where the cursor was at `at`. */
-  const insert = (markdown: string, at: readonly [number, number]) => {
-    // The text as it is now; it may have changed during an upload.
-    const current = latestText.current;
-    const before = current.slice(0, Math.min(at[0], current.length));
-    const after = current.slice(Math.min(at[1], current.length)).replace(/^\n+/, "");
-    const lead = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
-    const inserted = `${before}${lead}${markdown}\n\n`;
-    if (inserted.length + after.length > MAX_LENGTH) {
+  const applyMedia = (next: { text: string; cursor: number }) => {
+    if (next.text.length > MAX_LENGTH) {
       toast("The reply is too long to add the image.");
       return;
     }
-    pendingSelection.current = [inserted.length, inserted.length];
-    setText(inserted + after);
+    setMoving(undefined);
+    if (next.text === latestText.current) {
+      field.current?.focus();
+      return;
+    }
+    pendingSelection.current = [next.cursor, next.cursor];
+    setText(next.text);
   };
+
+  const insert = (markdown: string, at: readonly [number, number]) =>
+    applyMedia(insertMedia(latestText.current, markdown, ...at));
 
   /** Why `allowed` refuses this file, or null. */
   const refused = (type: string): string | null => {
@@ -264,6 +282,7 @@ export const ReplySheet = ({
     if (uploading) return;
     const at = cursor();
     setShowSaved(false);
+    setExpanded(false);
     const local = copyInfo(item);
     const redditImage = reuseSite === "Reddit" && canAttach && reuploads(item, allowed);
     const gifFile = reuseSite === "Reddit" && canAttach && item.giphy && local &&
@@ -301,7 +320,7 @@ export const ReplySheet = ({
   };
 
   const send = (close: () => void) => {
-    if (!text.trim() || sending || uploading || assist.active) return;
+    if (!text.trim() || sending || uploading || assist.active || moving) return;
     setSending(true);
     const fallback = withLinks(text, links);
     runAction(editing ? "edit" : "comment", {
@@ -333,7 +352,8 @@ export const ReplySheet = ({
   };
 
   return (
-    <Sheet title={editingPost ? "Edit post" : editing ? "Edit comment" : `Reply to ${author}`} onClosed={onClosed}>
+    <Sheet className={expanded ? "is-tall reply-expanded" : undefined}
+      title={editingPost ? "Edit post" : editing ? "Edit comment" : `Reply to ${author}`} onClosed={onClosed}>
       {(close) =>
         !account ? (
           <div className="composer">
@@ -351,7 +371,7 @@ export const ReplySheet = ({
             </div>
           </div>
         ) : (
-          <div className="composer">
+          <div className={moving ? "composer is-moving" : "composer"}>
             {accounts.list.length > 1 ? (
               <div className="reply-as">
                 <Avatar name={account.name} size="small" src={account.icon} />
@@ -380,10 +400,13 @@ export const ReplySheet = ({
                 maxLength={MAX_LENGTH}
                 placeholder={editing ? "Edit text" : "Write a reply"}
                 aria-label={editingPost ? "Post text" : editing ? "Comment text" : "Reply"}
-                onChange={(event) => setText(event.target.value)}
+                onChange={(event) => {
+                  setMoving(undefined);
+                  setText(event.target.value);
+                }}
                 onPaste={(event) => {
                   const file = event.clipboardData.files[0];
-                  if (!canUpload || !file?.type.startsWith("image/")) return;
+                  if (moving || !canUpload || !file?.type.startsWith("image/")) return;
                   event.preventDefault();
                   attach(file);
                 }}
@@ -396,6 +419,49 @@ export const ReplySheet = ({
                 }}
               />
             )}
+            {moving ? (
+              <div className="reply-media-row">
+                <span role="status">Place the cursor where the media should go.</span>
+                <button type="button" className="btn is-text" onClick={() => setMoving(undefined)}>Cancel</button>
+                <button type="button" className="btn" onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    const [at] = cursor();
+                    if (attachments.some((item) => at > item.start && at < item.start + item.markdown.length)) {
+                      toast("Place the cursor outside a media link.");
+                      return;
+                    }
+                    applyMedia(repositionMedia(text, moving, at));
+                  }}>Move here</button>
+              </div>
+            ) : !preview && attachments.map((item) => {
+              const gif = /^(?:!\[gif\]|\[GIF\])/.test(item.markdown);
+              const source = saved.find((entry) => entry.url === item.ref || (entry.giphy && `giphy|${entry.giphy}` === item.ref));
+              const image = uploads[item.ref]?.url;
+              return (
+                <div className="reply-media-row" key={item.start}>
+                  <span className="reply-drag-handle" data-no-swipe
+                    title="Drag into the reply to move. On touchscreens, press and hold first."
+                    onContextMenu={(event) => event.preventDefault()}
+                    onDragStart={(event) => event.preventDefault()}
+                    onPointerDown={(event) => {
+                      if (!field.current || uploading || sending || assist.active) return;
+                      startMediaDrag(event.nativeEvent, event.currentTarget, field.current,
+                        (at) => applyMedia(repositionMedia(text, item, at)));
+                    }}>
+                    {source ? <SavedImage item={source} /> : image ? <img src={image} alt="" /> : <Icon name="image" />}
+                  </span>
+                  <button type="button" className="btn is-tonal" disabled={uploading || sending || assist.active}
+                    onClick={() => {
+                      setShowSaved(false);
+                      setMoving(item);
+                      field.current?.focus();
+                      field.current?.setSelectionRange(item.start, item.start);
+                    }}>Move {gif ? "GIF" : "image"}</button>
+                  <button type="button" className="btn is-text" disabled={uploading || sending || assist.active}
+                    onClick={() => applyMedia(repositionMedia(text, item))}>Remove</button>
+                </div>
+              );
+            })}
             {showSaved && !preview ? (
               <div className="reply-saved" role="group" aria-label="Saved GIFs and images">
                 {offered.length ? (
@@ -410,6 +476,11 @@ export const ReplySheet = ({
                       }}
                     >
                       Manage
+                    </button>
+                    <button type="button" className="btn is-tonal" aria-expanded={expanded}
+                      onClick={() => setExpanded(!expanded)}>
+                      <Icon name={expanded ? "restoreSize" : "maximize"} size={18} />
+                      {expanded ? "Restore" : "Expand"}
                     </button>
                   </div>
                 ) : null}
@@ -438,7 +509,10 @@ export const ReplySheet = ({
                         className="reply-saved-forget"
                         aria-label="Remove from saved"
                         title="Remove from saved"
-                        onClick={() => forgetSaved(item)}
+                        onClick={() => {
+                          if (offered.length === 1) setExpanded(false);
+                          forgetSaved(item);
+                        }}
                       >
                         <Icon name="close" size={14} />
                       </button>

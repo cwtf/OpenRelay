@@ -4482,6 +4482,10 @@ button.appbar-title {
 
 /* The composer's Saved panel heading, with Manage. */
 .reply-saved-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
@@ -4489,6 +4493,105 @@ button.appbar-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-2);
+}
+
+.reply-saved-head > span {
+  margin-right: auto;
+}
+
+.reply-saved-head .btn {
+  padding-inline: 10px;
+}
+
+.sheet.reply-expanded {
+  max-width: 1080px;
+}
+
+.reply-expanded .composer {
+  flex: 1;
+  min-height: 0;
+}
+
+.reply-expanded .composer > :not(.reply-saved),
+.composer.is-moving > :not(textarea, .reply-media-row) {
+  display: none;
+}
+
+.reply-expanded .reply-saved {
+  max-height: none;
+  flex: 1;
+  align-content: start;
+  grid-template-columns: repeat(auto-fill, minmax(min(140px, 46%), 1fr));
+  gap: 10px;
+}
+
+.reply-media-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-size: 13px;
+}
+
+.reply-media-row > :first-child {
+  margin-right: auto;
+}
+
+.reply-drag-handle {
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  border-radius: 8px;
+  overflow: hidden;
+  width: 58px;
+  height: 58px;
+  background: var(--surface);
+}
+
+.reply-drag-handle > * {
+  pointer-events: none;
+}
+
+.reply-drag-handle img {
+  width: 58px;
+  height: 58px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
+.reply-drag-ghost,
+.reply-drop-marker {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 10000;
+  pointer-events: none;
+}
+
+.reply-drag-ghost {
+  opacity: 0.85;
+  box-shadow: var(--shadow-high);
+}
+
+.reply-drop-marker {
+  width: 3px;
+  background: #3395ff;
+  border-radius: 2px;
+}
+
+.composer textarea.is-drop-target {
+  border-color: #3395ff;
+  caret-color: transparent;
+}
+
+.composer.is-moving textarea {
+  height: 40vh;
 }
 
 /* Saved GIFs & images: the composer's list, to look through and prune. */
