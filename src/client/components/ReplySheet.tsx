@@ -58,10 +58,10 @@ const FORMATS: { kind: FormatKind; icon: IconName; label: string }[] = [
   { kind: "spoiler", icon: "hide", label: "Spoiler" },
   { kind: "quote", icon: "formatQuote", label: "Quote" },
   { kind: "link", icon: "link", label: "Link" },
+  { kind: "code", icon: "formatCode", label: "Code" },
   { kind: "bullets", icon: "formatBullets", label: "Bulleted list" },
   { kind: "numbers", icon: "formatNumbers", label: "Numbered list" },
   { kind: "rule", icon: "formatRule", label: "Horizontal rule" },
-  { kind: "code", icon: "formatCode", label: "Code" },
   { kind: "header", icon: "formatHeader", label: "Header" },
   { kind: "superscript", icon: "formatSuperscript", label: "Superscript" },
 ];
@@ -451,67 +451,71 @@ export const ReplySheet = ({
                 )}
               </div>
             ) : null}
-            <div className="reply-tools">
-              <div className="format-bar" role="toolbar" aria-label="Formatting">
-                {FORMATS.map((option) => (
+            <div className="format-bar" role="toolbar" aria-label="Formatting">
+              {FORMATS.map((option) => (
+                <button
+                  key={option.kind}
+                  type="button"
+                  className="icon-btn"
+                  aria-label={option.label}
+                  title={option.label}
+                  disabled={preview}
+                  // Keep the textarea's selection when pressing a format button.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => format(option.kind)}
+                >
+                  <Icon name={option.icon} size={20} />
+                </button>
+              ))}
+              {canAttach && offered.length ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Saved GIFs and images"
+                  title="Saved GIFs and images"
+                  aria-pressed={showSaved}
+                  disabled={preview}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => setShowSaved((value) => !value)}
+                >
+                  <Icon name={showSaved ? "starFilled" : "star"} size={20} />
+                </button>
+              ) : null}
+              {canUpload ? (
+                <>
                   <button
-                    key={option.kind}
                     type="button"
                     className="icon-btn"
-                    aria-label={option.label}
-                    title={option.label}
-                    disabled={preview}
-                    // Keep the textarea's selection when pressing a format button.
+                    aria-label="Add image or GIF"
+                    title="Add image or GIF"
+                    disabled={preview || uploading}
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => format(option.kind)}
+                    onClick={() => picker.current?.click()}
                   >
-                    <Icon name={option.icon} size={20} />
+                    <Icon name="image" size={20} />
                   </button>
-                ))}
-                {canAttach && offered.length ? (
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label="Saved GIFs and images"
-                    title="Saved GIFs and images"
-                    aria-pressed={showSaved}
-                    disabled={preview}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => setShowSaved((value) => !value)}
-                  >
-                    <Icon name={showSaved ? "starFilled" : "star"} size={20} />
-                  </button>
-                ) : null}
-                {canUpload ? (
-                  <>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      aria-label="Add image or GIF"
-                      title="Add image or GIF"
-                      disabled={preview || uploading}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => picker.current?.click()}
-                    >
-                      <Icon name="image" size={20} />
-                    </button>
-                    <input
-                      ref={picker}
-                      type="file"
-                      accept={IMAGE_TYPES.join(",")}
-                      hidden
-                      onChange={(event) => {
-                        attach(event.target.files?.[0]);
-                        event.target.value = "";
-                      }}
-                    />
-                  </>
-                ) : null}
-              </div>
-              {assist.toggle}
+                  <input
+                    ref={picker}
+                    type="file"
+                    accept={IMAGE_TYPES.join(",")}
+                    hidden
+                    onChange={(event) => {
+                      attach(event.target.files?.[0]);
+                      event.target.value = "";
+                    }}
+                  />
+                </>
+              ) : null}
             </div>
             {assist.panel}
-            <div className="row-actions">
+            <span className="reply-status" role="status">
+              {uploading
+                ? "Uploading image…"
+                : text.length > MAX_LENGTH - 500
+                  ? `${text.length}/${MAX_LENGTH}`
+                  : ""}
+            </span>
+            <div className="row-actions reply-actions">
               <button
                 type="button"
                 className="btn is-text"
@@ -521,13 +525,7 @@ export const ReplySheet = ({
                 <Icon name={preview ? "edit" : "eye"} />
                 {preview ? "Edit" : "Preview"}
               </button>
-              <span className="grow" role="status">
-                {uploading
-                  ? "Uploading image…"
-                  : text.length > MAX_LENGTH - 500
-                    ? `${text.length}/${MAX_LENGTH}`
-                    : ""}
-              </span>
+              {assist.toggle}
               <button type="button" className="btn is-text" onClick={close}>
                 Cancel
               </button>

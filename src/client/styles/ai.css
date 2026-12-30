@@ -195,13 +195,11 @@
 .feed-reason .personal-choices { column-gap: 16px; }
 .ai-compose .ai-sharing input { width: auto; flex: none; }
 
-/* Keep AI Assist visible while the Markdown toolbar scrolls on narrow screens. */
-.reply-tools, .assist-row, .assist-label {
+.assist-row, .assist-label {
   display: flex;
   align-items: center;
   gap: 6px;
 }
-.reply-tools .format-bar { flex: 1; min-width: 0; margin-right: 0; }
 .post-body-tools { align-items: center; flex-wrap: wrap; }
 .app:has(.screen:not(.is-covered) .writing-assist) > .ai-button[aria-expanded="false"] { display: none; }
 .btn.assist-toggle { margin-left: auto; padding: 0 13px; height: 36px; font-size: 13px; }

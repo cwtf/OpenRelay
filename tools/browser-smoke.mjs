@@ -613,6 +613,18 @@ try {
   ]);
   // Reddit replies offer the Giphy GIF and the Reddit-hosted images.
   box = await openReply();
+  await page.setViewportSize({ width: 375, height: 812 });
+  const toolbar = app.getByRole("toolbar", { name: "Formatting" });
+  await toolbar.getByRole("button", { name: "Saved GIFs and images" }).waitFor();
+  assert.deepEqual(await toolbar.evaluate((bar) => {
+    const buttons = [...bar.querySelectorAll("button")];
+    return {
+      count: buttons.length,
+      rows: new Set(buttons.map((button) => button.offsetTop)).size,
+      overflow: bar.scrollWidth > bar.clientWidth,
+    };
+  }), { count: 14, rows: 2, overflow: false });
+  await page.setViewportSize({ width: 1280, height: 900 });
   await app.getByRole("button", { name: "Saved GIFs and images" }).click();
   await app.locator(".reply-saved-pick").first().waitFor();
   assert.equal(await app.locator(".reply-saved-pick").count(), 4);
