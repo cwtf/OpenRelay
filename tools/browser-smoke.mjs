@@ -815,7 +815,21 @@ try {
       (x) => Math.abs(document.querySelector(".screen.is-detail").getBoundingClientRect().left - x) < 1,
       left,
     );
-  await app.getByRole("button", { name: "Full screen", exact: true }).click();
+  const expandListing = app.getByRole("button", { name: "Expand listing" });
+  await expandListing.click();
+  await app.locator('.screen.is-detail.is-covered[aria-hidden="true"]').waitFor({ state: "hidden" });
+  assert.equal((await app.locator(".screen.is-feed").boundingBox()).width, 1280);
+  await app.getByRole("button", { name: "Exit full screen" }).click();
+  await app.locator(".screen.is-detail .post-head").waitFor();
+  await expandListing.click();
+  await app.evaluate(() => history.back());
+  await expandListing.waitFor();
+  await app.locator(".screen.is-detail .post-head").waitFor();
+  await expandListing.click();
+  await app.getByRole("button", { name: post.title, exact: true }).click();
+  await app.locator(".screen.is-detail .post-head").waitFor();
+
+  await app.getByRole("button", { name: "Expand post", exact: true }).click();
   await app.locator(".app.is-expanded").waitFor();
   await detailLeft(0);
   assert.equal(await app.locator('.screen.is-feed.is-covered[aria-hidden="true"]').count(), 1);
@@ -823,7 +837,7 @@ try {
   await app.evaluate(() => history.back());
   await app.locator(".app.is-dual:not(.is-expanded) .screen.is-detail").waitFor();
   assert.equal(await app.locator(".screen.is-feed.is-covered").count(), 0);
-  await app.getByRole("button", { name: "Full screen", exact: true }).click();
+  await app.getByRole("button", { name: "Expand post", exact: true }).click();
   await app.getByRole("button", { name: "Exit full screen", exact: true }).click();
   await app.locator(".app.is-expanded").waitFor({ state: "detached" });
   await detailLeft(1280 * 0.42 + 4);

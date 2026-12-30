@@ -116,18 +116,31 @@
   left: 0;
 }
 
-/* The divider's tab: on the pane edge when split, on the left edge when
-   full screen. */
-.pane-handle {
+/* Keep the post mounted at its split width so restoring it preserves scroll. */
+.app.is-dual.is-list-expanded > :is(.screen.is-feed, .screen.is-list) {
+  width: 100%;
+}
+
+.app.is-list-expanded > .screen.is-detail {
+  visibility: hidden;
+}
+
+.pane-handles {
   position: absolute;
   top: 50%;
   left: calc(var(--list-w) + var(--pane-gap) / 2);
+  transform: translate(-50%, -50%);
   z-index: 3;
+  display: grid;
+  gap: 6px;
+  transition: left var(--dur-drawer-in) var(--ease-drawer);
+}
+
+.pane-handle {
   display: grid;
   place-items: center;
   width: 22px;
   height: 48px;
-  margin: -24px 0 0 -11px;
   border: 1px solid var(--outline);
   border-radius: 11px;
   background: var(--surface);
@@ -135,7 +148,6 @@
   box-shadow: var(--shadow);
   cursor: pointer;
   transition:
-    left var(--dur-drawer-in) var(--ease-drawer),
     border-radius var(--dur-drawer-in) var(--ease-drawer),
     background-color 150ms;
 }
@@ -144,12 +156,25 @@
   background: color-mix(in srgb, var(--primary) 10%, var(--surface));
 }
 
-.app.is-expanded > .pane-handle {
+.app.is-expanded > .pane-handles {
   left: 11px;
+}
+
+.app.is-expanded .pane-handle {
   border-left: 0;
   border-radius: 0 11px 11px 0;
 }
 
+.app.is-list-expanded > .pane-handles {
+  left: calc(100% - 11px);
+}
+
+.app.is-list-expanded .pane-handle {
+  border-right: 0;
+  border-radius: 11px 0 0 11px;
+}
+
+:root[data-motion='reduced'] .pane-handles,
 :root[data-motion='reduced'] .pane-handle {
   transition: none;
 }

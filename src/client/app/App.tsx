@@ -312,8 +312,8 @@ const Reader = ({ init }: { init: InitResponse }) => {
   } | null>(null);
   const [viewer, setViewer] = useState<ViewerSpec | null>(null);
   const [drawer, setDrawer] = useState(false);
-  /** Dual pane: the right-hand pane widened over the listing. */
-  const [expanded, setExpanded] = useState(false);
+  /** Which pane fills the reader, or null for split view. */
+  const [expanded, setExpanded] = useState<"list" | "detail" | null>(null);
   const [localToast, setLocalToast] = useState<{
     id: number;
     text: string;
@@ -376,7 +376,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
 
   const push = useCallback((route: Route) => {
     // A left-hand page needs the listing side back.
-    if (isListRoute(route)) setExpanded(false);
+    if (isListRoute(route)) setExpanded(null);
     setStack((current) => [
       ...current,
       { key: nextKey(), route, phase: "entering" },
@@ -428,7 +428,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
       return true;
     }
     if (overlays.expanded) {
-      setExpanded(false);
+      setExpanded(null);
       return true;
     }
     if (
@@ -588,7 +588,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
           : null
         : base;
       if (shown?.toLowerCase() === name.toLowerCase()) {
-        setExpanded(false);
+        setExpanded(null);
         return;
       }
       // Reddit's recent communities are Reddit's own.
@@ -613,7 +613,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
       }
       // The feed on top shows the other community in place, as Relay's
       // title sheet does; back still leads where it did before.
-      setExpanded(false);
+      setExpanded(null);
       if (name !== FOR_YOU && name.toLowerCase() !== init.subreddit.toLowerCase())
         recentCommunities.add(name);
       if (!top) {
@@ -649,6 +649,8 @@ const Reader = ({ init }: { init: InitResponse }) => {
         push(route);
         return;
       }
+      // Reveal the post even when reselecting the current one.
+      setExpanded((pane) => (pane === "list" ? null : pane));
       // Dual pane: the post replaces whatever the right-hand pane shows. Only
       // the first one adds a history entry, so back closes the pane.
       const shown = detailRef.current;
@@ -690,11 +692,10 @@ const Reader = ({ init }: { init: InitResponse }) => {
     setSelectedPost(post?.id ?? null, post?.focus ?? null);
   }, [panes.dual, detail]);
 
-  // Full screen lasts until the right-hand pane closes: posts opened from
-  // links in it stay full screen, and the next post starts split again.
+  // Both expansion directions require an open split view.
   const hasDetail = detail !== null;
   useEffect(() => {
-    if (!hasDetail || !panes.dual) setExpanded(false);
+    if (!hasDetail || !panes.dual) setExpanded(null);
   }, [hasDetail, panes.dual]);
 
   const openLink = useCallback(
@@ -796,13 +797,13 @@ const Reader = ({ init }: { init: InitResponse }) => {
   const live = stack.filter((entry) => entry.phase !== "exiting");
   const feedCovered = live.length > 0;
   const bothCovered = live.some((entry) => paneOf(entry) === "screen");
-  /** The listing side, under the post while it is full screen. */
-  const listHidden = panes.dual && detail !== null && expanded;
+  const listHidden = panes.dual && !!detail && expanded === "detail";
+  const detailHidden = panes.dual && !!detail && expanded === "list";
   // The right-hand pane renders in the same keyed list as the full-screen
   // pages, in the order they were opened, so moving a post between them keeps
   // it mounted and in place.
   const frames = detail ? [detail, ...stack].sort(bySeq) : stack;
-  const activeScreen = bothCovered ? live.at(-1) : detail ?? live.at(-1);
+  const activeScreen = bothCovered || detailHidden ? live.at(-1) : detail ?? live.at(-1);
   const postId = activeScreen?.route.kind === "post" ? activeScreen.route.id : undefined;
 
   return (
@@ -812,7 +813,8 @@ const Reader = ({ init }: { init: InitResponse }) => {
           "app",
           panes.dual ? "is-dual" : "",
           panes.dual && panes.wide ? "is-wide" : "",
-          panes.dual && detail && expanded ? "is-expanded" : "",
+          listHidden ? "is-expanded" : "",
+          detailHidden ? "is-list-expanded" : "",
         ]
           .filter(Boolean)
           .join(" ")}
@@ -850,6 +852,7 @@ const Reader = ({ init }: { init: InitResponse }) => {
           // Full-screen pages cover both panes; a pane covers only its side.
           const covered =
             (listHidden && pane === "list") ||
+            (detailHidden && pane === "detail") ||
             frames.slice(index + 1).some((other) => {
               if (other.phase === "exiting") return false;
               const over = paneOf(other);
@@ -914,17 +917,26 @@ const Reader = ({ init }: { init: InitResponse }) => {
           );
         })}
         {panes.dual && detail && !bothCovered ? (
-          // A tab on the divider widens the post over the listing and back.
-          <button
-            type="button"
-            className="pane-handle"
-            aria-label={expanded ? "Exit full screen" : "Full screen"}
-            aria-pressed={expanded}
-            title={expanded ? "Show the listing" : "Full screen"}
-            onClick={() => setExpanded((value) => !value)}
-          >
-            <Icon name={expanded ? "chevronRight" : "chevronLeft"} size={18} />
-          </button>
+          <div className="pane-handles">
+            {(["detail", "list"] as const).map((pane) => {
+              if (expanded === pane) return null;
+              const label = expanded
+                ? "Exit full screen"
+                : pane === "detail" ? "Expand post" : "Expand listing";
+              return (
+                <button
+                  key={pane}
+                  type="button"
+                  className="pane-handle"
+                  aria-label={label}
+                  title={label}
+                  onClick={() => setExpanded(expanded ? null : pane)}
+                >
+                  <Icon name={pane === "detail" ? "chevronLeft" : "chevronRight"} size={18} />
+                </button>
+              );
+            })}
+          </div>
         ) : null}
         <AIChat open={chatOpen} setOpen={setChatOpen} thread={chatThread} postId={postId} personalizeRequest={personalizeRequest}
           page={chatPage} pageKey={activeScreen?.key ?? base}
