@@ -207,7 +207,7 @@
 }
 
 /* Relay pins the subreddit sheet to the feed side in dual pane (420dp). */
-.app.is-dual .sheet.is-tall {
+.app.is-dual .sheet.is-tall:not(.reply-expanded) {
   right: auto;
   width: min(420px, var(--list-w));
   margin: 0;

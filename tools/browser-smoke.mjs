@@ -662,6 +662,11 @@ try {
   assert.ok(await box.isVisible());
   await page.setViewportSize({ width: 1280, height: 900 });
   await expand.click();
+  const picker = app.locator(".app.is-dual .sheet.reply-expanded");
+  assert.ok(await picker.evaluate((sheet) => {
+    const { left, right, width } = sheet.getBoundingClientRect();
+    return width > window.innerWidth / 2 && Math.abs(left + right - window.innerWidth) < 1;
+  }), "Expanded saved media should be centered across both panes");
   await page.keyboard.press("Escape");
   await expand.waitFor();
   await expand.click();
