@@ -210,7 +210,7 @@ export const CommentRow = memo(
           {live && scoreShownAt !== undefined ? <HiddenScoreChip shownAt={scoreShownAt} /> : null}
           {node.stickied ? <Icon name="pin" className="pinned" /> : null}
           {node.locked ? <Icon name="lock" /> : null}
-          <span className="grow" />
+          {!translation.shortcut && <span className="grow" />}
           {collapsed ? (
             <span
               className="collapsed-count"
@@ -244,6 +244,7 @@ export const CommentRow = memo(
                 ? <div className="md wayback-text">{node.body}</div>
                 : <Markdown source={node.body} media={node.media} />)}
               {translation.status}
+              {!collapsed && translation.belowShortcut}
               {restoreControl}
             </>
           )}

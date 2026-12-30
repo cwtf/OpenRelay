@@ -1,15 +1,33 @@
 .post-title-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: flex-start;
-  gap: 6px 10px;
+  gap: 10px;
 }
 .post-title-row > div {
-  flex: 1 1 10em;
-  min-width: 0;
+  flex: 1;
+  min-width: min(10em, calc(100% - 10px));
 }
-.comment-head.has-translation { flex-wrap: wrap; }
-.list-info .translate-pill { margin-inline-start: auto; }
+.post-title-row > .translate-slot {
+  flex: 0 1 calc(42px + 5em);
+}
+.list-info.has-translation { flex-wrap: nowrap; }
+.list-info.has-translation .accent {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.comment-head.has-translation .comment-more,
+.comment-head.has-translation time { flex-shrink: 0; }
+.translate-slot {
+  container: shortcut / inline-size;
+  flex: 1 0 0;
+  font-size: calc(12px * var(--ts));
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+.comment-body > .translate-pill, .list-body > .translate-pill { margin-top: 6px; }
 .translate-pill, .translation-controls, .translation-controls span {
   display: flex;
   align-items: center;
@@ -25,6 +43,15 @@
   border-radius: 20px;
 }
 .translate-pill:hover { text-decoration: underline; }
+/* Reserve the icon, gap and padding plus room for the scaled label. */
+@container shortcut (width < calc(42px + 4.5em)) {
+  .translate-slot .translate-pill {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  .translate-slot .translate-pill span { display: none; }
+}
 .translation-controls {
   flex-wrap: wrap;
   color: var(--text-2);

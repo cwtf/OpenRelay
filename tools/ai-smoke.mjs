@@ -32,6 +32,7 @@ const related = listing([{ kind: "t3", data: {
 } }]);
 const queries = [];
 let listingRequests = 0;
+let includeProfileComment = false;
 const comments = listing([{ kind: "t1", data: {
   id: "c1", name: "t1_c1", parent_id: post.name, body: "I tried LTE overnight.", author: "reader",
   permalink: post.permalink + "c1/", score: 5, created_utc: 1700000123, replies: "",
@@ -110,6 +111,11 @@ try {
       if (url.pathname === "/user/test_op/about.json") return route.fulfill({ json: { data: {
         name: "test_op", link_karma: 12, comment_karma: 8, subreddit: { public_description: "Battery enthusiast" },
       } } });
+      if (includeProfileComment && url.pathname === "/user/test_op/overview.json") return route.fulfill({ json: listing([
+        ...posts.data.children,
+        { kind: "t1", data: { ...comments.data.children[0].data, author: "test_op",
+          link_id: post.name, link_title: post.title, subreddit: "test", body: "唐朝的皇帝都不知道他有这么多土地吧" } },
+      ]) });
       if (/\/(hot|new|top|comments|search)\b/.test(url.pathname)) listingRequests++;
       if (url.pathname === "/search.json") {
         queries.push(url.searchParams.get("q"));
@@ -216,6 +222,22 @@ try {
   const postShortcut = app.locator(".post-title-row").getByRole("button", { name: "Translate to French" });
   await postShortcut.waitFor();
   assert.equal(await postShortcut.innerText(), "Translate");
+  async function checkShortcutLayout(row, fallback) {
+    const slot = row.locator(".translate-slot");
+    await slot.waitFor({ state: "attached" });
+    const base = await row.evaluate(el => el.classList.contains("post-title-row")
+      ? 10 * parseFloat(getComputedStyle(el).fontSize) + 10
+      : el.getBoundingClientRect().width - el.querySelector(".translate-slot").getBoundingClientRect().width);
+    for (const space of [125, 40, 20, 125]) {
+      await row.evaluate((el, width) => { el.style.width = width + "px"; }, base + space);
+      const pill = space < 32 ? fallback : slot.locator(".translate-pill");
+      await pill.waitFor();
+      assert.equal(await pill.locator("span").isVisible(), space !== 40);
+      assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth));
+    }
+    await row.evaluate(el => el.style.removeProperty("width"));
+  }
+  await checkShortcutLayout(app.locator(".post-title-row"), app.locator(".post-selftext .translate-pill"));
   assert.equal(await app.locator(".post-selftext .translate-pill").count(), 0);
   const comment = app.locator('[data-cid="t1_c1"]');
   // The bundled detector recognizes this reply even when Chromium is unsure.
@@ -287,7 +309,7 @@ try {
   assert.equal(JSON.parse(calls.at(-1).body.input[0].content).quotedText, "I tried LTE overnight.");
   await button("Cancel").click();
   await app.locator(".sheet").waitFor({ state: "detached" });
-  // A longer reply is detectable. The shortcut belongs to its header alone.
+  // A longer reply is detectable. The shortcut adapts to the available space.
   const longReply = {
     ...comments.data.children[0].data, id: "c2", name: "t1_c2", author: "battery_researcher",
     permalink: post.permalink + "c2/",
@@ -310,6 +332,22 @@ try {
   assert.equal(calls.length, beforeDetection);
   const second = app.locator('[data-cid="t1_c2"]');
   const shortcut = second.locator(".comment-head").getByRole("button", { name: "Translate to French" });
+  const header = second.locator(".comment-head");
+  const fixedWidth = await header.evaluate(el =>
+    el.getBoundingClientRect().width - el.querySelector(".translate-slot").getBoundingClientRect().width);
+  for (const space of [125, 40, 20, 40]) {
+    await header.evaluate((el, width) => { el.style.width = width + "px"; }, fixedWidth + space);
+    const pill = space < 32 ? second.locator(".comment-body .translate-pill") : shortcut;
+    await pill.waitFor();
+    assert.equal(await pill.locator("span").isVisible(), space !== 40);
+    assert.equal(await second.locator(".translate-pill").count(), 1);
+    assert.ok(await header.evaluate(el => {
+      const menu = el.querySelector(".comment-more").getBoundingClientRect();
+      const author = el.querySelector(".author").getBoundingClientRect();
+      return menu.right <= el.getBoundingClientRect().right + 6 && menu.top < author.bottom;
+    }));
+  }
+  await header.evaluate(el => el.style.removeProperty("width"));
   await shortcut.waitFor();
   // Move the chat button dragged earlier off the second reply's header.
   for (let i = 0; i < 5; i++) await fab.press("ArrowDown");
@@ -318,8 +356,10 @@ try {
   await shortcut.click();
   await second.getByText("J’ai essayé la LTE.").waitFor();
   assert.deepEqual(JSON.parse(calls.at(-1).body.input[0].content), { title: "", body: longReply.body });
-  await second.getByRole("button", { name: "Show original" }).click();
+  await header.evaluate((el, width) => { el.style.width = width + "px"; }, fixedWidth + 20);
+  await second.locator(".comment-body").getByRole("button", { name: "Show original" }).click();
   await second.getByText("J’ai essayé la LTE.").waitFor({ state: "detached" });
+  await header.evaluate(el => el.style.removeProperty("width"));
   await shortcut.waitFor();
   comments.data.children.splice(1);
   await fab.click();
@@ -386,8 +426,11 @@ try {
       assert.match(evidence[0].text, /Post karma 12/);
       assert.equal(evidence[1].user, "test_op");
       assert.match(evidence[2].text, /Retrieved sample/);
+      includeProfileComment = true;
       await feed.locator(".ai-answer").getByRole("button", { name: /\[1\] View profile/ }).click();
       await feed.locator(".profile-name").getByText("test_op").waitFor();
+      const card = feed.locator('.list-card[data-cid="t1_c1"]');
+      await checkShortcutLayout(card.locator(".list-info"), card.locator(".list-body .translate-pill"));
     }
     if (name === "Home") {
       const click = name => feed.getByRole("button", { name, exact: true }).click();

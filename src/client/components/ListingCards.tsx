@@ -208,7 +208,7 @@ export const CommentCard = ({
       {...press.handlers}
     >
       <div className="list-title">{comment.postTitle || "Comment"}</div>
-      <div className="list-info">
+      <div className={translation.shortcut ? "list-info has-translation" : "list-info"}>
         <VoteLinks
           thingId={comment.id}
           permalink={comment.permalink}
@@ -236,6 +236,7 @@ export const CommentCard = ({
         {translation.translated}
         {translation.original && <ReaderMarkdown source={comment.body} media={comment.media} />}
         {translation.status}
+        {translation.belowShortcut}
       </div>
       {children}
     </article>

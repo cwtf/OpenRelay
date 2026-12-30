@@ -1527,6 +1527,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
               </section>
             ) : null}
             {translation.status && <section className="post-selftext">{translation.status}</section>}
+            {translation.belowShortcut && <section className="post-selftext">{translation.belowShortcut}</section>}
             {postRemoved ? restoreControl(shown.id) : null}
             {/* Relay's row of circles under the post: score, comments, reply,
                 share. View on Reddit lives in the post actions sheet. */}

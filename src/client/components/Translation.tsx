@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { readerHost } from "../../hosts/reader";
 import { completion, savedConfig, type AIConfig } from "../lib/ai";
 import { needsTranslation, translate, type Translation } from "../lib/translate";
@@ -111,12 +111,26 @@ export function useTranslation(body: string, title = "") {
   const menu = (close: () => void) => key ?
     <SheetItem icon="translate" label={label} onClick={() => { close(); void toggle(); }} />
     : null;
-  const shortcut = key && (detected === key || result || current?.busy) ? (
+  // The slot keeps measuring the available space even when the pill is below the text.
+  const [below, setBelow] = useState(false);
+  const measureShortcut = useCallback((slot: HTMLSpanElement | null) => {
+    if (!slot) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setBelow(entry.contentRect.width < 32);
+    });
+    observer.observe(slot);
+    return () => observer.disconnect();
+  }, []);
+  const pill = key && (detected === key || result || current?.busy) ? (
     <button type="button" className="translate-pill" aria-label={label} title={label} onClick={toggle}>
       <Icon name="translate" size={16} />
-      {result ? "Original" : current?.busy ? "Cancel" : "Translate"}
+      <span>{result ? "Original" : current?.busy ? "Cancel" : "Translate"}</span>
     </button>
   ) : null;
+  const shortcut = pill && (
+    <span className="translate-slot" ref={measureShortcut}>{!below && pill}</span>
+  );
+  const belowShortcut = below ? pill : null;
   const status = current ? <div className="translation-controls" aria-live="polite">
     {result ? <span><Icon name="translate" size={16} /> AI translated{result.language && result.language !== "und" ? " from " + name(result.language) : ""}</span>
       : current?.busy ? <span>Translating…</span> : current?.error ? <span role="alert">{current.error}</span> : null}
@@ -128,6 +142,6 @@ export function useTranslation(body: string, title = "") {
     ? <div className="md"><details className="md-details" onClick={e => e.stopPropagation()}>
         <summary>Show translation with spoilers</summary>{text}
       </details></div> : text;
-  return { result, original: !result || prefs.both, menu, shortcut, status, translated };
+  return { result, original: !result || prefs.both, menu, shortcut, belowShortcut, status, translated };
 }
 export type TranslationMenu = ReturnType<typeof useTranslation>["menu"];
