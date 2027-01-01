@@ -37,6 +37,38 @@ test("a wrapper app's injected host replaces the extension's", () => {
   }
 });
 
+test("native web search validates queries, filters results and cancels only the pending request", async () => {
+  const cancelled: string[] = [];
+  const ids: string[] = [];
+  const deferred = Promise.withResolvers();
+  const nativeWeb = {
+    search(id: string, query: string) {
+      ids.push(id);
+      if (query === "pending") return deferred.promise;
+      return Promise.resolve([{ title: "Guide", url: "https://docs.example.org/", text: "Details" },
+        { title: "Local", url: "http://localhost", text: "Private" }]);
+    },
+    async cancel(id: string) { cancelled.push(id); },
+    async read() { throw new Error("Unexpected read"); },
+  };
+  g.openRelayReaderHost = { name: "android", nativeWeb };
+  try {
+    const web = readerHost().web!;
+    const controller = new AbortController();
+    const search = (q: string) => web.search(q, controller.signal, () => assert.fail());
+    assert.equal(await web.allow(), true);
+    await assert.rejects(search("!g query"), /Invalid web search/);
+    await assert.rejects(web.read("https://127.0.0.1/", controller.signal), /Invalid web result/);
+    assert.deepEqual(await search("public docs"), [{ title: "Guide", url: "https://docs.example.org/", text: "Details" }]);
+    const pending = search("pending");
+    controller.abort();
+    deferred.resolve([]);
+    await assert.rejects(pending, { name: "AbortError" });
+    assert.equal(ids.length, 2);
+    assert.deepEqual(cancelled, [ids[1]]);
+  } finally { delete g.openRelayReaderHost; }
+});
+
 test("without chrome.storage the extension host has no storage", async () => {
   const host = readerHost();
   assert.equal(host.name, "extension");

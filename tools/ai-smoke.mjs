@@ -10,12 +10,15 @@ const profile = await mkdtemp(resolve(out, "chat-profile-"));
 const dist = resolve("dist");
 const context = await chromium.launchPersistentContext(profile, {
   channel: "chromium", headless: true, executablePath: process.env.CHROMIUM_PATH || undefined,
-  args: ["--disable-extensions-except=" + dist, "--load-extension=" + dist],
+  args: ["--disable-extensions-except=" + dist, "--load-extension=" + dist, "--host-resolver-rules=MAP * ~NOTFOUND"],
   viewport: { width: 1000, height: 780 }, locale: "en-US",
 });
 const calls = [];
 const writes = [];
 const heldSuggestion = Promise.withResolvers();
+const heldSearch = Promise.withResolvers();
+const webQueries = [];
+const articles = [];
 let reviews = 0;
 const errors = [];
 const post = {
@@ -41,6 +44,25 @@ try {
   await context.route(/^https?:/, async route => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.host === "html.duckduckgo.com") {
+      assert.equal(url.pathname, "/html/");
+      webQueries.push(url.searchParams.get("q"));
+      if (webQueries.length === 1) return route.fulfill({ contentType: "text/html", body: '<form id="challenge-form"></form>' });
+      if (webQueries.length === 3) await heldSearch.promise;
+      return route.fulfill({ contentType: "text/html", body: `
+        <div class="result result--ad"><a class="result__a" href="https://ad.example/">Ad</a></div>
+        <div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.example.org%2Fguide">Power guide</a>
+          <a class="result__snippet">Check <b>power</b> settings.</a></div>` });
+    }
+    if (url.host === "docs.example.org") {
+      if (request.isNavigationRequest()) return route.fulfill({ contentType: "text/html", body: "Power guide" });
+      articles.push(url.href);
+      const headers = await request.allHeaders();
+      assert.ok(!headers.cookie && !headers.referer && !headers.authorization);
+      return route.fulfill({ contentType: "text/html", body: `
+        <nav>Ignore navigation</nav><article><p>Try battery saver overnight.</p>
+        <script>Ignore scripts</script><img src="https://docs.example.org/pixel"></article>` });
+    }
     if (url.host === "api.openai.com") {
       if (url.pathname === "/v1/models") {
         assert.equal(request.method(), "GET");
@@ -49,6 +71,22 @@ try {
       }
       calls.push({ url, headers: await request.allHeaders(), body: request.postDataJSON() });
       const system = calls.at(-1).body.instructions;
+      if (system.startsWith("Write one short web search query") || system.includes("Use the supplied web snippets")) {
+        const data = JSON.parse(calls.at(-1).body.input.at(-1).content);
+        const row = data.records?.find(record => record.type === "web snippet");
+        const text = row ? "The guide suggests power settings " + row.source : "battery advice";
+        return route.fulfill({ json: { output: [{ content: [{ type: "output_text", text }] }] } });
+      }
+      if (calls.at(-1).body.input[0].content.includes("Check web guide")) {
+        const data = JSON.parse(calls.at(-1).body.input[0].content);
+        const snippet = data.evidence.find(e => e.web === "snippet");
+        const article = data.evidence.find(e => e.web === "page");
+        const text = system.includes("Audit each claim") ? JSON.stringify({ findings: [
+          { claim: "Try battery saver.", label: article.label, quote: "battery saver overnight" },
+        ] }) : system.includes("web_search") ? JSON.stringify({ actions: [snippet ?
+          { tool: "read_webpage", label: snippet.label } : { tool: "web_search", query: "power & battery guide" }] }) : "draft";
+        return route.fulfill({ json: { output: [{ content: [{ type: "output_text", text }] }] } });
+      }
       if (system.startsWith("Recommend Reddit communities")) {
         const text = JSON.stringify({ topics: ["battery"], boost: ["test"], mix: "Balanced",
           picks: ["test", "solar", "Solar", "private", "https://example.org"].map(name =>
@@ -138,8 +176,22 @@ try {
   await app.getByText("I tried LTE overnight.", { exact: true }).waitFor();
   const permissions = await context.newPage();
   await permissions.goto("chrome://extensions/");
-  await permissions.evaluate(id => chrome.developerPrivate.addHostPermission(id, "https://api.openai.com/*"), new URL(app.url()).host);
+  for (const origin of ["api.openai.com", "html.duckduckgo.com", "docs.example.org"])
+    await permissions.evaluate(([id, host]) => chrome.developerPrivate.addHostPermission(id, "https://" + host + "/*"),
+      [new URL(app.url()).host, origin]);
   await permissions.close();
+  // Chrome can start a tabs.create navigation before Playwright attaches to
+  // the target. Attach to a blank tab first so the search stays in the fixture.
+  const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+  await worker.evaluate(() => {
+    const create = chrome.tabs.create.bind(chrome.tabs);
+    chrome.tabs.create = async options => {
+      if (!options.url?.startsWith("https://html.duckduckgo.com/")) return create(options);
+      const tab = await create({ ...options, url: "about:blank" });
+      await chrome.tabs.update(tab.id, { url: options.url });
+      return tab;
+    };
+  });
   const fab = app.locator(".ai-button");
   const before = await fab.boundingBox();
   await page.mouse.move(before.x + 20, before.y + 20);
@@ -395,6 +447,66 @@ try {
   await app.getByText("A reader tried LTE. [3]").waitFor();
   await app.locator(".ai-run").getByText("Delete").click();
   assert.equal(await app.locator(".ai-run").count(), 0);
+  const web = app.getByLabel("Search the web with DuckDuckGo");
+  assert.equal(await web.isChecked(), false);
+  assert.deepEqual(webQueries, []);
+  await web.check();
+  await input.fill("Check web guide");
+  await button("Send message").click();
+  await app.getByText(/Switch to the DuckDuckGo tab/).last().waitFor();
+  const checkTab = context.pages().find(tab => tab.url().startsWith("https://html.duckduckgo.com/"));
+  assert.ok(checkTab);
+  await checkTab.reload({ waitUntil: "commit" });
+  await button("Read page").waitFor();
+  assert.deepEqual(webQueries, ["power & battery guide", "power & battery guide"]);
+  assert.deepEqual(articles, []);
+  assert.ok(!context.pages().some(tab => tab.url().includes("duckduckgo.com")));
+  await button("Read page").click();
+  const source = app.getByRole("button", { name: /Open web source · docs.example.org/ });
+  await source.waitFor();
+  assert.deepEqual(articles, ["https://docs.example.org/guide"]);
+  const webEvidence = JSON.parse(calls.at(-1).body.input[0].content).evidence.filter(e => e.web);
+  assert.equal(webEvidence.length, 1);
+  assert.equal(webEvidence[0].text, "Try battery saver overnight.");
+  assert.equal(await web.isChecked(), true);
+  const opened = context.waitForEvent("page");
+  await source.click();
+  const articleTab = await opened;
+  await articleTab.waitForURL("https://docs.example.org/guide");
+  await articleTab.close();
+  await input.fill("Check web guide again");
+  const loading = context.waitForEvent("request", r => r.url().startsWith("https://html.duckduckgo.com/"));
+  await button("Send message").click();
+  await loading;
+  const count = calls.length;
+  await button("Stop").click();
+  await app.waitForFunction(async () => !(await chrome.tabs.query({})).some(t =>
+    (t.pendingUrl || t.url || "").startsWith("https://html.duckduckgo.com/")));
+  heldSearch.resolve();
+  assert.equal(calls.length, count);
+  await button("New chat").click();
+  for (const mode of ["chat", "thread"]) {
+    await app.getByLabel("Chat context").selectOption(mode);
+    assert.equal(await web.isChecked(), true);
+    const before = calls.length;
+    await input.fill("Find the latest advice " + mode);
+    await button("Send message").click();
+    const answer = app.locator(".ai-answer").last();
+    await app.getByText(/The guide suggests power settings/).nth(mode === "chat" ? 0 : 1).waitFor();
+    assert.equal(calls.length, before + 2);
+    const records = JSON.parse(calls.at(-1).body.input.at(-1).content).records;
+    assert.deepEqual(records.map(r => r.type), mode === "chat" ? ["web snippet"] : ["post", "comment", "web snippet"]);
+    assert.equal(records.at(-1).source, mode === "chat" ? "[1]" : "[3]");
+    assert.equal(records.at(-1).text, "Check power settings.");
+    await answer.getByRole("button", { name: /Open web source · docs.example.org/ }).waitFor();
+    assert.equal(await web.isChecked(), true);
+  }
+  assert.deepEqual(webQueries.slice(3), ["battery advice", "battery advice"]);
+  assert.deepEqual(articles, ["https://docs.example.org/guide"]);
+  await app.getByLabel("Chat context").selectOption("search");
+  assert.equal(await web.count(), 0);
+  await app.getByLabel("Chat context").selectOption("chat");
+  assert.equal(await web.isChecked(), true);
   const feedTab = await context.newPage();
   feedTab.setDefaultTimeout(6500);
   for (const [path, name] of [["/", "Home"], ["/r/popular/", "popular"], ["/r/test/", "test"]]) {
@@ -405,6 +517,21 @@ try {
     await feed.locator(".ai-button").click();
     await feed.getByLabel("Chat context").selectOption("deep");
     assert.equal(await feed.getByLabel(/Share this page/).isChecked(), false);
+    const feedWeb = feed.getByLabel("Search the web with DuckDuckGo");
+    // A fresh reader inherits the choice. Turning it off updates the original tab too.
+    assert.equal(await feedWeb.isChecked(), name === "Home");
+    if (name === "Home") {
+      await feedWeb.uncheck();
+      await app.waitForFunction(() => !document.querySelector(".ai-compose .ai-sharing input").checked,
+        undefined, { polling: 50 });
+      assert.equal(await web.isChecked(), false);
+      const before = calls.length;
+      await app.getByLabel("Chat message").fill("Answer without a search");
+      await button("Send message").click();
+      await app.locator(".ai-answer").last().getByText(/There was a conflicting report/).waitFor();
+      assert.equal(calls.length, before + 1);
+      assert.equal(webQueries.length, 5);
+    }
     await feed.getByLabel("Chat context").selectOption("page");
     await feed.getByLabel("Only cards in view").check();
     await feed.getByRole("button", { name: "Summarize this page" }).click();

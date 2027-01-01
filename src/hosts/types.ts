@@ -231,6 +231,18 @@ export type ReaderView = HostChannel & {
 };
 
 export type ReaderHost = {
+  /** The reader attaches cancellation locally. AbortSignals cannot cross native bridges. */
+  nativeWeb?: {
+    search(id: string, query: string): Promise<import("../shared/webSearch.ts").WebResult[]>;
+    read(id: string, url: string): Promise<string>;
+    cancel(id: string): Promise<void>;
+  };
+  /** Extensions request individual host grants during the user's click. */
+  web?: {
+    allow(): Promise<boolean>;
+    search(query: string, signal: AbortSignal, onChallenge: () => void): Promise<import("../shared/webSearch.ts").WebResult[]>;
+    read(url: string, signal: AbortSignal): Promise<string>;
+  };
   /** A reliable on-device language hint, when the host provides one. */
   detectLanguage?(text: string): Promise<string | undefined>;
   /** The extension needs a user gesture. Native readers fetch the replay outside the WebView. */

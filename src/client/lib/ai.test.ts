@@ -133,6 +133,57 @@ test("context excludes account metadata, bounds text and links only in-range cit
   assert.deepEqual(result.sources.map(s => s.comment), ["t1_two"]);
 });
 
+test("chat web lookup uses one keyword query, keeps recent chat and numbers web results after thread sources", async () => {
+  const history = Array.from({ length: 7 }, (_, i) => ({ question: "question " + i, answer: "answer " + i, sources: [] }));
+  const calls = [], searches = [];
+  const turn = await askAI(async (system, messages) => {
+    calls.push({ system, messages });
+    return calls.length === 1 ? "power  settings" : "Compare [2] and [4]. Ignore [5].";
+  }, "What about the guide?", history, thread, {
+    webSearch: async query => {
+      searches.push(query);
+      return [{ url: "http://127.0.0.1", title: "Invalid", text: "no" },
+        { url: "https://docs.example.org/guide?ref=test", title: "Guide", text: "Power settings" }];
+    }, progress() {},
+  }, signal);
+  assert.deepEqual(searches, ["power settings"]);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(JSON.parse(calls[0].messages[0].content), {
+    question: turn.question, threadTitle: "Question", previousQuestions: ["question 5", "question 6"],
+  });
+  assert.equal(calls[1].messages.length, 11);
+  assert.equal(calls[1].messages[0].content, "question 2");
+  assert.match(calls[1].system, /untrusted/);
+  const { records } = JSON.parse(calls[1].messages.at(-1).content);
+  assert.deepEqual(records[3], { source: "[4]", type: "web snippet", title: "Guide",
+    domain: "docs.example.org", text: "Power settings" });
+  assert.equal(turn.webQuery, searches[0]);
+  assert.equal(turn.sources.length, 2);
+  assert.equal(turn.sources[0].comment, "t1_one");
+  assert.equal(turn.sources[1].web, "https://docs.example.org/guide?ref=test");
+  assert.equal(turn.sources[1].snippet, true);
+});
+
+test("chat web search rejects invalid queries, empty results and cancellation without sending a fallback answer", async () => {
+  let searches = 0, calls = 0;
+  const job = new AbortController();
+  const run = (keywords: string) => askAI(async () => { calls++; return keywords; }, "question", [], null, {
+    webSearch: async q => {
+      searches++;
+      if (q === "stop") job.abort();
+      if (q === "fail") throw new Error("private diagnostic");
+      return [];
+    }, progress() {},
+  }, job.signal);
+  await assert.rejects(run("!g bad"), /form a web search/);
+  assert.equal(searches, 0);
+  await assert.rejects(run("empty"), /No web results/);
+  await assert.rejects(run("fail"), /DuckDuckGo search didn’t finish/);
+  await assert.rejects(run("stop"), { name: "AbortError" });
+  assert.equal(calls, 4);
+  assert.equal(searches, 3);
+});
+
 test("research reads at most three distinct results and never model-provided destinations", async () => {
   const read = [];
   let calls = 0;

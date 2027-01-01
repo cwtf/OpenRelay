@@ -1,3 +1,7 @@
+import { connectSearch } from "./searchTab.ts";
+
+chrome.runtime.onConnect.addListener(connectSearch);
+
 chrome.action.onClicked.addListener((tab) => {
   // A tab without the content script (offline, or not Reddit) gets the posts
   // saved for offline reading instead.

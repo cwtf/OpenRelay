@@ -19,6 +19,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { basename, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { installWebSearch, isSearchView } from "./web-search.js";
 
 const READER_ORIGIN = "openrelay://reader";
 /** The reader without Reddit, showing the posts saved for offline reading. */
@@ -886,6 +887,7 @@ function openOther(contents, url) {
 }
 
 app.on("web-contents-created", (_event, contents) => {
+  if (isSearchView(contents)) return;
   // Reddit and instance links (sign-in included) open in another app window,
   // which shares the session; anything else opens in the link viewer, or the
   // system browser when the reader's setting says so. The link viewer sets
@@ -956,6 +958,7 @@ else {
     window?.focus();
   });
   app.whenReady().then(async () => {
+    installWebSearch(readerFrame, files);
     // Know the added instances before the first page loads.
     await loadStore();
     setUpSession();

@@ -9,8 +9,21 @@ const READER_ORIGIN = "openrelay://reader";
 const CONTENT_WORLD = 1001;
 
 if (location.origin === READER_ORIGIN) {
+  const requests = new Set();
+  const web = async (method, id, value) => {
+    requests.add(id);
+    try { return await ipcRenderer.invoke("openrelay:web", method, id, value); }
+    finally { requests.delete(id); }
+  };
+  const cancel = id => ipcRenderer.invoke("openrelay:web", "cancel", id);
+  window.addEventListener("pagehide", () => { for (const id of requests) void cancel(id); });
   contextBridge.exposeInMainWorld("openRelayReaderHost", {
     name: "electron",
+    nativeWeb: {
+      search: (id, query) => web("search", id, query),
+      read: (id, url) => web("read", id, url),
+      cancel,
+    },
     fetchWayback: (url) => ipcRenderer.invoke("openrelay:wayback", url),
     postAI: (url, key, body) => ipcRenderer.invoke("openrelay:ai-post", url, key, body),
     // Other sites' links open in the main process's link viewer, unless the

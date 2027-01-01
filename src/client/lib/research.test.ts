@@ -3,8 +3,26 @@ import test from "node:test";
 import { completion, TransientAIError, providers } from "./ai.ts";
 import { defaults, runResearch, startResearch } from "./research.ts";
 import { snapshot, summarizePage } from "./chatPage.ts";
+import { searchResults, resultUrl, webKeywords } from "../../shared/webSearch.ts";
 
 const signal = new AbortController().signal;
+
+test("web results unwrap DuckDuckGo links, filter destinations, deduplicate and bound snippets", () => {
+  assert.equal(webKeywords("!g example"), null);
+  for (const url of ["javascript:alert(1)", "https://user@public.org", "https://127.1", "https://[::1]",
+    "https://a.local/", "https://test.localhost", "https://example.org:8080", "http://example.org",
+    "https://duckduckgo.com/y.js", "https://www.reddit.com/r/test"]) assert.equal(resultUrl(url), null);
+  const row = { title: " Guide ", text: "x".repeat(1000) };
+  const results = searchResults([
+    { ...row, url: "//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.example.org%2Fguide%3Fa%3D1" },
+    { ...row, url: "https://docs.example.org/guide?a=1#duplicate" },
+    { ...row, url: "//duckduckgo.com/l/?uddg=http%3A%2F%2Flocalhost" },
+    ...Array.from({ length: 10 }, (_, i) => ({ ...row, url: "https://example.org/" + i })),
+  ]);
+  assert.equal(results.length, 5);
+  assert.deepEqual(results[0], { url: "https://docs.example.org/guide?a=1", title: "Guide", text: "x".repeat(500) });
+  assert.equal(results[1].url, "https://example.org/0");
+});
 const page = id => ({ post: { id, title: "Results " + id, body: "Battery improved on LTE", author: "person" }, comments: [] });
 const action = (...actions) => JSON.stringify({ actions });
 const finish = action({ tool: "finish" });
@@ -57,6 +75,54 @@ test("role routing, parallel reads, compact memory and source verification", asy
   assert.equal(turn.answer, "One reported improvement [1]");
   assert.equal(turn.sources[0].post, "a");
   assert.ok(turn.trace.some(line => line.startsWith("Read complete")));
+});
+
+test("web actions require opt-in and a retrieved label, even when resuming", async () => {
+  const state = startResearch("why", null);
+  const raw = action({ tool: "web_search", query: "public docs" }, { tool: "read_webpage", label: 1 });
+  const disabled = fixture(raw, raw);
+  await assert.rejects(runResearch(state, { ...defaults, rounds: 2 }, disabled, signal), /No evidence/);
+  assert.equal(state.searchAttempts + state.readAttempts, 0);
+  const tools = fixture(action({ tool: "web_search", query: "https://example.org" },
+    { tool: "read_webpage", url: "https://example.org" }, { tool: "read_webpage", label: 9 }));
+  let requests = 0;
+  tools.web = { search: () => requests++, read: () => requests++ };
+  await assert.rejects(runResearch(state, { ...defaults, rounds: 3 }, tools, signal), /No evidence/);
+  assert.equal(requests, 0);
+});
+
+test("page reads use stored URLs, replace snippets, share budgets and keep only matched quotes", async () => {
+  const state = startResearch("why", null);
+  const tools = fixture(action({ tool: "web_search", query: "public docs" }),
+    action({ tool: "read_webpage", label: 1, url: "https://untrusted.example" },
+      { tool: "web_search", query: "PUBLIC   DOCS" }), "draft", review);
+  const url = "https://docs.example.org/guide";
+  tools.web = {
+    search: async () => [{ url, title: "Guide", text: "never improved" }],
+    read: async target => { assert.equal(target, url); return "Battery improved on LTE"; },
+  };
+  const result = await runResearch(state, { ...defaults, rounds: 2 }, tools, signal);
+  assert.equal(state.searchAttempts, 1);
+  assert.equal(state.readAttempts, 1);
+  assert.equal(result.answer, "One reported improvement [1]");
+  assert.equal(result.sources[0].web, url);
+  assert.equal(result.sources[0].snippet, false);
+  assert.equal(result.sources[0].author, "docs.example.org");
+});
+
+test("skipping a page retains the snippet and prevents repeated prompts", async () => {
+  const state = startResearch("why", null);
+  const read = action({ tool: "read_webpage", label: 1 });
+  const tools = fixture(action({ tool: "web_search", query: "battery" }), read, read, "draft", review);
+  tools.web = {
+    search: async () => [{ url: "https://example.org/", title: "Guide", text: "Battery improved on LTE" }],
+    read: async () => "",
+  };
+  const result = await runResearch(state, { ...defaults, rounds: 3 }, tools, signal);
+  assert.equal(state.readAttempts, 1);
+  assert.equal(result.sources[0].quote, "improved on LTE");
+  assert.equal(result.sources[0].snippet, true);
+  assert.ok(result.trace.some(line => line.includes("Skipped page")));
 });
 
 test("invalid JSON, unknown tools, URLs and invalid indices never reach site APIs", async () => {

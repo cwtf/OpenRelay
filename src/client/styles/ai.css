@@ -159,6 +159,7 @@
 .ai-research ol { padding-left: 22px; }
 .ai-research li { margin-bottom: 5px; }
 .ai-research small { display: block; margin: 5px 0 10px; }
+.ai-web-source { text-align: left; line-height: 1.4; padding-block: 5px; }
 .ai-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .ai-fields input {
   width: 100%; padding: 7px; margin-top: 4px; background: var(--surface-2);

@@ -70,6 +70,11 @@
   };
   globalThis.openRelayReaderHost = Object.freeze({
     name: "android",
+    nativeWeb: Object.freeze({
+      search: (id, query) => call("web.search", { id, query }),
+      read: (id, url) => call("web.read", { id, url }),
+      cancel: id => call("web.cancel", { id }),
+    }),
     fetchWayback: (url) => call("wayback.fetch", url),
     postAI: (url, key, body) => call("cloud.ai", { url, key, body }),
     // Other sites' links open in a Custom Tab unless the reader's

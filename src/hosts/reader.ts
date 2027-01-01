@@ -1,3 +1,4 @@
+import { browserSearch, nativeSearch } from "./browserSearch.ts";
 import { ACCOUNT_NAME, CLOUD_POST_URLS, CLOUD_PROVIDERS, MEDIA_HOSTS, MEDIA_MAX_BYTES } from "./types.ts";
 import {
   ACCOUNTS_PREFIX,
@@ -26,7 +27,8 @@ import type {
 export function readerHost(): ReaderHost {
   const injected = (globalThis as { openRelayReaderHost?: ReaderHost })
     .openRelayReaderHost;
-  return injected ?? extensionHost();
+  if (!injected) return extensionHost();
+  return injected.nativeWeb ? { ...injected, web: nativeSearch(injected.nativeWeb) } : injected;
 }
 
 type ChromeApi = {
@@ -394,6 +396,7 @@ function extensionHost(): ReaderHost {
   const cloud = extensionCloud(api);
   return {
     name: "extension",
+    web: browserSearch,
     async detectLanguage(text) {
       const info = await api?.i18n?.detectLanguage?.(text);
       const first = info?.languages[0];

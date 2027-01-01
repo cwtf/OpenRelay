@@ -158,6 +158,7 @@ class MainActivity : ComponentActivity() {
     private var pageScript: ScriptHandler? = null
     private var pageOrigins: Set<String> = REDDIT_ORIGINS
     private val network = Executors.newFixedThreadPool(4)
+    private val browserSearch = BrowserSearch(this, network)
     private lateinit var downloads: Downloads
     private val saves = Executors.newSingleThreadExecutor()
     /** The file input waiting on the system picker; it's answered exactly once. */
@@ -355,6 +356,19 @@ class MainActivity : ComponentActivity() {
             }
             if (request.optString("kind") != "rpc") return@addWebMessageListener
             val response = JSONObject().put("kind", "rpc").put("id", request.opt("id"))
+            if (request.optString("method").startsWith("web.")) {
+                val answer = { value: Any? ->
+                    if (value == null) response.put("error", "Web request unavailable")
+                    else response.put("value", value)
+                    reply.postMessage(response.toString())
+                }
+                try {
+                    browserSearch.handle(request.getString("method"), request.getJSONObject("args"), answer)
+                } catch (error: Exception) {
+                    answer(null)
+                }
+                return@addWebMessageListener
+            }
             val wayback = request.optString("method") == "wayback.fetch"
             if (wayback || request.optString("method") == "media.fetch") {
                 // Off the main thread; the answer goes back on it.
@@ -784,6 +798,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun closeReader() {
+        browserSearch.close()
         offlineShown = false
         showReader(false)
         readerProxy = null
@@ -793,6 +808,7 @@ class MainActivity : ComponentActivity() {
 
     /** Reddit didn't load: show the posts saved for offline reading. */
     private fun openOffline() {
+        browserSearch.close()
         readerProxy = null
         abortSaves()
         readerView.loadUrl(OFFLINE_URL)
@@ -885,6 +901,7 @@ class MainActivity : ComponentActivity() {
             val command = runCatching { JSONObject(data) }.getOrNull() ?: return@addWebMessageListener
             when (command.optString("kind")) {
                 "open" -> {
+                    browserSearch.close()
                     readerProxy = null
                     abortSaves()
                     readerView.loadUrl(READER_URL + "#" + command.optString("hash"))
@@ -1016,6 +1033,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        browserSearch.close()
         network.shutdownNow()
         abortSaves()
         saves.shutdown()

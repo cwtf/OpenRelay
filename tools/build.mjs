@@ -102,3 +102,14 @@ await writeFile(
   resolve(root, "dist-firefox/manifest.json"),
   JSON.stringify(firefox, null, 2) + "\n",
 );
+
+// Both native wrappers copy dist/assets/. Keep the search view independent
+// of the reader bundle and its privileged preload.
+await build({
+  configFile: false, root, publicDir: false,
+  build: {
+    outDir: resolve(root, "dist/assets"), emptyOutDir: false,
+    lib: { entry: resolve(root, "src/hosts/searchPage.ts"), name: "OpenRelaySearch",
+      formats: ["iife"], fileName: () => "search.js" },
+  },
+});

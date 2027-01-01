@@ -429,6 +429,17 @@ try {
     });
   }
   // Exercise the native AI channel without making a provider request.
+  await electronApp.evaluate(({ session }) => {
+    session.fromPartition("openrelay-search").protocol.handle("https", request => {
+      const url = new URL(request.url);
+      const query = url.searchParams.get("q");
+      const body = query === "verify" ? '<form id="challenge-form"></form>' :
+        url.hostname === "html.duckduckgo.com" && query === "public & docs"
+          ? '<div class="result"><a class="result__a" href="https://example.org/guide">Guide</a>' +
+            '<span class="result__snippet">Check the guide</span></div>' : "invalid";
+      return new Response(body, { headers: { "Content-Type": "text/html" } });
+    });
+  });
   await electronApp.evaluate(() => {
     globalThis.savedFetch = globalThis.fetch;
     globalThis.fetch = async (url, options) => typeof url === "string"
@@ -438,6 +449,19 @@ try {
         }));
   });
   try {
+    const rows = await app.evaluate(() => openRelayReaderHost.nativeWeb.search("search", "public & docs"));
+    assert.deepEqual(rows, [{ url: "https://example.org/guide", title: "Guide", text: "Check the guide" }]);
+    assert.equal(await app.evaluate(() => openRelayReaderHost.nativeWeb.read("read", "https://example.org/guide")), "error");
+    await assert.rejects(app.evaluate(() => openRelayReaderHost.nativeWeb.read("bad", "https://example.org/other")), /Unknown search result/);
+    await assert.rejects(app.evaluate(() => openRelayReaderHost.nativeWeb.search("bad", "!g query")), /Invalid web search/);
+    const challenge = electronApp.waitForEvent("window");
+    const cancelled = app.evaluate(() => openRelayReaderHost.nativeWeb.search("verify", "verify").catch(() => "cancelled"));
+    const check = await challenge;
+    await check.locator("#challenge-form").waitFor({ state: "attached" });
+    assert.equal(await check.evaluate(() => typeof openRelayReaderHost), "undefined");
+    await app.evaluate(() => openRelayReaderHost.nativeWeb.cancel("verify"));
+    assert.equal(await cancelled, "cancelled");
+    assert.ok(check.isClosed());
     const replay = "https://web.archive.org/web/20240203123456/https://www.reddit.com/r/test/comments/abc123/example/";
     assert.equal(await app.evaluate(url => openRelayReaderHost.fetchWayback(url), replay), "error");
     await assert.rejects(app.evaluate(url => openRelayReaderHost.fetchWayback(url),
@@ -456,6 +480,31 @@ try {
       { url: "https://example.org/v1/chat/completions", auth: "Bearer fixture-key", redirect: "error" },
       true, null, false,
     ]);
+    await electronApp.evaluate(() => {
+      globalThis.fetch = async (_url, options) => {
+        const { input, instructions } = JSON.parse(options.body);
+        const text = instructions.startsWith("Write one short web search query") ? "public & docs" :
+          JSON.parse(input.at(-1).content).records[0].text + " [1]";
+        return Response.json({ output: [{ content: [{ type: "output_text", text }] }] });
+      };
+    });
+    await app.evaluate(() => openRelayReaderHost.cloud.secrets.set("ai", JSON.stringify({
+      provider: "OpenAI", base: "https://api.openai.com/v1", key: "fixture-key", model: "fixture",
+    })));
+    await app.locator(".ai-button").click();
+    const web = app.getByLabel("Search the web with DuckDuckGo");
+    await web.check({ timeout: 7500 });
+    await app.getByLabel("Chat message").fill("What does the guide say?");
+    await app.getByRole("button", { name: "Send message" }).click();
+    await app.getByRole("button", { name: /Open web source · example.org/ }).waitFor({ timeout: 7500 });
+    assert.equal(await web.isChecked(), true);
+    await app.getByRole("button", { name: "New chat", exact: true }).click();
+    assert.equal(await web.isChecked(), true);
+    await web.uncheck();
+    assert.equal(await web.isChecked(), false);
+    await app.getByRole("button", { name: "API settings", exact: true }).click();
+    await app.getByRole("button", { name: "Disconnect and forget key" }).click();
+    await app.getByRole("button", { name: "Minimize AI chat" }).click();
   } finally {
     await electronApp.evaluate(() => {
       globalThis.fetch = globalThis.savedFetch;
