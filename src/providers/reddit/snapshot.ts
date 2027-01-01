@@ -1,4 +1,5 @@
 import { normalizePost, normalizeComments, normalizeListingComment, safeUrl } from "./reddit";
+import { REDDIT_HOSTS } from "../hosts";
 import { allowedHtmlPath, htmlToMarkdown, type MoreComments } from "./shreddit";
 import type { PostDetail, CommentNode, ListingItem, ListingResponse, PostSummary } from "../../shared/api";
 
@@ -46,7 +47,7 @@ function shredditPost(el: Element, readBody = bodyOf): Raw | null {
   const attr = (name: string) => el.getAttribute(name) ?? "";
   const id = attr("id");
   if (!/^t3_[a-z0-9]+$/i.test(id) || el.hasAttribute("promoted")) return null;
-  const title = attr("post-title") || el.querySelector('[slot="title"]')?.textContent?.trim();
+  const title = attr("post-title") || own(el, '[slot="title"]')[0]?.textContent?.trim();
   if (!title) return null;
   const type = attr("post-type");
   const permalink = attr("permalink");
@@ -59,7 +60,7 @@ function shredditPost(el: Element, readBody = bodyOf): Raw | null {
     permalink,
     url: attr("content-href") || permalink,
     domain: attr("domain"),
-    created_utc: time(attr("created-timestamp") || el.querySelector("time")?.getAttribute("datetime")),
+    created_utc: time(attr("created-timestamp") || own(el, "time")[0]?.getAttribute("datetime")),
     score: Number(attr("score")),
     num_comments: Number(attr("comment-count")),
     is_self: type === "text",
@@ -269,6 +270,65 @@ export function searchCards(doc: Document): PostSummary[] {
   return posts;
 }
 
+const postSelector = "shreddit-post, .thing.link";
+
+/** Some previews have a full post, others just a linked title and byline. */
+function linkedOriginal(preview: Element, outer: Raw): Raw | undefined {
+  const links = [...preview.querySelectorAll('a[href*="/comments/"]'), preview];
+  for (const link of links) {
+    if (link.closest('[slot="text-body"], .usertext-body, shreddit-comment')) continue;
+    const href = safeUrl(link.matches(postSelector) ? link.getAttribute("content-href") :
+      link.getAttribute("permalink") || link.getAttribute("href"));
+    if (!href) continue;
+    const url = new URL(href);
+    if (!REDDIT_HOSTS.includes(url.hostname)) continue;
+    const match = /^\/r\/(\w+)\/comments\/([a-z0-9]+)(?:\/[^/]*)?\/?$/i.exec(url.pathname);
+    if (!match || "t3_" + match[2] === outer.name) continue;
+    if (link.matches(postSelector)) {
+      // Only a destination is available. Don't copy the wrapper's byline or stats.
+      return {
+        name: "t3_" + match[2], id: match[2], subreddit: match[1], permalink: href,
+        url: href, title: "Original post", author: "[unknown]", created_utc: 0,
+        hide_score: true, num_comments: null,
+      };
+    }
+    const card = preview.matches(postSelector) ? link : preview;
+    const title = card.getAttribute("post-title") ||
+      card.querySelector('[slot="title"], .crosspost-preview-title, h1, h2, h3, a.title')?.textContent?.trim() ||
+      link.getAttribute("aria-label") || link.textContent?.trim();
+    if (!title) continue;
+    const author = card.querySelector('a[href*="/user/"]')?.getAttribute("href")?.match(/\/user\/([\w-]+)/i);
+    const score = card.getAttribute("score") ?? card.getAttribute("data-score");
+    const date = card.getAttribute("created-timestamp") || card.querySelector("time")?.getAttribute("datetime");
+    return {
+      name: "t3_" + match[2], id: match[2], subreddit: match[1], title,
+      permalink: href, url: outer.url || href,
+      author: card.getAttribute("author") || author?.[1] || "[unknown]",
+      created_utc: date ? time(date) : 0,
+      score, hide_score: score === null,
+      num_comments: card.getAttribute("comment-count") ?? card.getAttribute("data-comments-count"),
+    };
+  }
+}
+
+/** Keep embedded originals out of the listing and apply the JSON crosspost rules. */
+function listingPost(el: Element, readBody = bodyOf): Raw | null {
+  if (el.parentElement?.closest(postSelector)) return null;
+  const read = (node: Element) => node.localName === "shreddit-post"
+    ? shredditPost(node, readBody) : oldRedditPost(node);
+  const raw = read(el);
+  if (!raw) return null;
+  const nested = el.querySelector(postSelector);
+  const marked = el.getAttribute("post-type") === "crosspost";
+  const preview = el.querySelector('shreddit-crosspost, [slot="crosspost"], .crosspost-preview') ??
+    (marked ? el.querySelector('[slot="post-media-container"]') ?? el : null);
+  const original = (nested && read(nested)) ?? (preview && linkedOriginal(preview, raw)) ??
+    (marked && preview !== el && linkedOriginal(el, raw));
+  if (original && original.name !== raw.name) raw.crosspost_parent_list = [original];
+  else if (marked || preview) raw.crosspost_parent = true;
+  return raw;
+}
+
 /** Preserve native profile order. Never attach a comment to a guessed post. */
 export function profileListing(doc: Document): ListingResponse {
   unpack(doc);
@@ -276,7 +336,7 @@ export function profileListing(doc: Document): ListingResponse {
   const seen = new Set<string>();
   for (const el of doc.querySelectorAll("shreddit-post, .thing.link, shreddit-comment, .thing.comment")) {
     if (el.matches("shreddit-post, .thing.link")) {
-      const raw = el.localName === "shreddit-post" ? shredditPost(el) : oldRedditPost(el);
+      const raw = listingPost(el);
       if (raw && !seen.has(String(raw.name))) {
         items.push({ type: "post", post: normalizePost(raw) });
         seen.add(String(raw.name));
@@ -303,8 +363,8 @@ export function profileListing(doc: Document): ListingResponse {
 export function readSnapshot(doc: Document | DocumentFragment, readBody = bodyOf): HtmlPage {
   const posts: PostDetail[] = [];
   const seen = new Set<string>();
-  for (const el of doc.querySelectorAll("shreddit-post, .thing.link")) {
-    const raw = el.localName === "shreddit-post" ? shredditPost(el, readBody) : oldRedditPost(el);
+  for (const el of doc.querySelectorAll(postSelector)) {
+    const raw = listingPost(el, readBody);
     if (!raw || seen.has(String(raw.name))) continue;
     seen.add(String(raw.name));
     posts.push(normalizePost(raw));

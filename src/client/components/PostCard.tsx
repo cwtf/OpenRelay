@@ -140,7 +140,7 @@ const PostRow = ({
  * small card styled like a feed row, or with Compact Crosspost Layout one "N Comments in r/sub"
  * link. Both open the original's comments.
  */
-const Crosspost = ({ original }: { original: PostSummary }) => {
+export const Crosspost = ({ original }: { original: PostSummary }) => {
   const nav = useNav();
   const { prefs } = usePrefs();
   const read = useIsRead(original.id);
@@ -157,7 +157,7 @@ const Crosspost = ({ original }: { original: PostSummary }) => {
           onClick={open}
         >
           <span>
-            {plural(original.comments, 'Comment')} in {site.communityLabel(original.subreddit)}
+            {original.commentsUnknown ? 'Original post' : plural(original.comments, 'Comment')} in {site.communityLabel(original.subreddit)}
           </span>
           <Icon name="crosspost" size={20} />
         </button>
@@ -201,10 +201,10 @@ const Crosspost = ({ original }: { original: PostSummary }) => {
               compact(original.score)
             )}
           </span>
-          <span>
+          {!original.commentsUnknown && <span>
             <Icon name="comment" size={14} />
             {compact(original.comments)}
-          </span>
+          </span>}
         </div>
       </article>
     </div>

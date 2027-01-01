@@ -1123,6 +1123,7 @@
 .crosspost-card > *:not(.post-hit) {
   position: relative;
   z-index: 1;
+  pointer-events: none;
 }
 
 /* The original's score and comments, shown like the List layout's stats. */

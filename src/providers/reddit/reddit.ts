@@ -176,6 +176,7 @@ export function normalizePost(p: Raw): PostDetail {
       ? { upvoteRatio: p.upvote_ratio }
       : {}),
     comments: num(p.num_comments),
+    ...(p.num_comments === null ? { commentsUnknown: true as const } : {}),
     nsfw: Boolean(p.over_18),
     spoiler: Boolean(p.spoiler),
     stickied: Boolean(p.stickied),

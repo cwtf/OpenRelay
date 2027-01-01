@@ -37,6 +37,13 @@ const post = (name) => {
       permalink: `/r/test/comments/${name}/x/`, url, post_hint: "image", is_self: false,
       domain: "i.redd.it", score: 1, num_comments: 0, created_utc: 1700000000,
       spoiler: name === "tall",
+      ...(name === "wide" && {
+        crosspost_parent: "t3_source",
+        crosspost_parent_list: [{
+          id: "source", title: "Original landscape", subreddit: "photos",
+          author: "photographer", num_comments: 12, url, post_hint: "image",
+        }],
+      }),
       preview: { images: [{ source: { url, width, height } }] },
     },
   };
@@ -157,14 +164,15 @@ try {
     await app.locator(".viewer").waitFor({ state: "detached" });
     assert.equal(await isRead(card), true, "opening an image marks its post read by default");
   }
-  const toggleMediaRead = async (expected) => {
+  const toggleSetting = async (name, expected) => {
     await app.getByRole("button", { name: "Settings", exact: true }).dispatchEvent("click");
-    const toggle = app.getByRole("switch", { name: /Mark read when opening media/ });
+    const toggle = app.getByRole("switch", { name });
     assert.equal(await toggle.getAttribute("aria-checked"), String(expected));
     await toggle.click();
     await app.locator("body").press("Escape");
     await app.locator(".has-sheet").waitFor({ state: "detached" });
   };
+  const toggleMediaRead = (expected) => toggleSetting(/Mark read when opening media/, expected);
   await toggleMediaRead(true);
   // A vertical swipe closes images and videos alike; a short one springs back.
   const swipe = async (dy) => {
@@ -216,6 +224,7 @@ try {
   let post = await openPost("A wide image");
   assert.equal(await post.locator(".post-head-media").count(), 1); // Cards: full media.
   assert.equal(await post.locator(".post-head-row").count(), 0);
+  await post.locator(".crosspost-card").getByText("Original landscape").waitFor();
   await back(post);
 
   await switchLayout();
@@ -227,6 +236,7 @@ try {
   assert.equal(await isRead(videoCard), true, "opening a video thumbnail marks its post read");
   post = await openPost("A wide image");
   const row = post.locator('.post-head-row[data-layout="compact"]');
+  await post.locator(".crosspost-card").getByText("r/photos").waitFor();
   await row.locator(".thumb").waitFor();
   assert.equal(await post.locator(".post-head-media").count(), 0);
   const titleBox = await row.locator(".post-title").boundingBox();
@@ -241,7 +251,10 @@ try {
 
   await switchLayout();
   await app.locator('.feed[data-layout="list"]').waitFor();
+  await toggleSetting(/Compact crossposts/, false);
   post = await openPost("A wide image");
+  await post.locator(".crosspost-title.is-single").getByText("12 Comments in r/photos").waitFor();
+  assert.equal(await post.locator(".crosspost-card").count(), 0);
   const listRow = post.locator('.post-head-row[data-layout="list"]');
   await listRow.locator(".thumb").waitFor();
   assert.ok(

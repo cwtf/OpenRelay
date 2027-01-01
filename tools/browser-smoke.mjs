@@ -177,13 +177,21 @@ await context.route(/^https:\/\/(www|old)\.reddit\.com\//, async (route) => {
     if (denyHtml)
       return route.fulfill({ status: 403, contentType: "text/html", body: "<p>blocked</p>" });
     const body = url.pathname === "/comments/abc123/"
-      ? fixture
+      ? fixture.replace('post-type="text"', 'post-type="crosspost"').replace("</shreddit-post>", `
+          <div slot="post-media-container">
+            <a href="/r/photos/comments/orig1/landscape/"><h3>Original landscape</h3></a>
+            <a href="/user/artist/">u/artist</a>
+          </div></shreddit-post>`)
       : url.pathname.startsWith("/svc/shreddit/comments/")
         ? htmlComments
         : url.pathname.startsWith("/svc/shreddit/more-comments/") && method === "POST"
           ? htmlReplies
           : url.pathname.startsWith("/svc/shreddit/community-more-posts/")
-            ? htmlFeed
+            ? htmlFeed.replace("</shreddit-post>", `
+                <shreddit-post id="t3_orig2" post-title="Original photo" author="camera"
+                  subreddit-name="photos" permalink="/r/photos/comments/orig2/photo/"
+                  score="30" comment-count="7" post-type="image"></shreddit-post>
+              </shreddit-post>`)
             : "<!doctype html><p>Unknown piece</p>";
     return route.fulfill({ contentType: "text/html; charset=utf-8", body });
   }
@@ -333,7 +341,8 @@ await context.route(/^https:\/\/(www|old)\.reddit\.com\//, async (route) => {
         post.permalink +
         '"><a class="title">' +
         post.title +
-        '</a><time datetime="2023-11-14T22:13:20Z"></time></div>',
+        '</a><time datetime="2023-11-14T22:13:20Z"></time>' +
+        '<div class="crosspost-preview"><a class="title" href="/r/photos/comments/orig3/old/">Old original</a></div></div>',
     });
   if (url.pathname.endsWith(".json")) {
     // Signed out, Reddit answers JSON with its network-security block page.
@@ -1298,6 +1307,11 @@ try {
   await page.goto("https://www.reddit.com/r/test/comments/abc123/example/");
   app = await reader();
   await app.getByText(/A comment from new Reddit/).waitFor();
+  const original = app.locator(".post-head ~ .crosspost .crosspost-card");
+  await original.getByText("Original landscape").waitFor();
+  assert.match(await original.innerText(), /u\/artist/);
+  assert.equal(await original.locator("time").count(), 0);
+  assert.equal(await original.locator(".crosspost-stats > span").count(), 1);
   assert.equal(
     await app.locator(".comment strong", { hasText: "HTML" }).count(),
     1,
@@ -1327,6 +1341,8 @@ try {
   await app
     .getByRole("button", { name: "A post from the next page", exact: true })
     .waitFor();
+  await app.locator(".feed .crosspost-card").getByText("Original photo").waitFor();
+  assert.equal(await app.locator('.post[data-anim-key="t3_orig2"]').count(), 0);
   assert.deepEqual(htmlRequests[0], {
     method: "GET",
     path: "/svc/shreddit/community-more-posts/hot/?name=test&after=dDNfYWJjMTIz",
@@ -1339,6 +1355,7 @@ try {
   await page.goto("https://old.reddit.com/r/test/");
   app = await reader();
   assert.ok(await app.getByText("u/old_user", { exact: true }).count());
+  await app.locator(".crosspost-card").getByText("Old original").waitFor();
   await page.goto("https://www.reddit.com/r/challenge/");
   await page.waitForTimeout(1000);
   assert.equal(await page.locator("#openrelay-extension").count(), 0);

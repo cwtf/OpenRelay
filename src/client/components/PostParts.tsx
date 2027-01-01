@@ -88,13 +88,14 @@ export const PostMeta = ({
         </>
       ) : null}
       <span className={authorClass}>{site.userLabel(post.author)}</span>
-      <span className="dot" />
-      <time
-        dateTime={new Date(post.createdAt).toISOString()}
-        title={fullDate(post.createdAt)}
-      >
-        {age(post.createdAt)}
-      </time>
+      {post.createdAt > 0 && (
+        <>
+          <span className="dot" />
+          <time dateTime={new Date(post.createdAt).toISOString()} title={fullDate(post.createdAt)}>
+            {age(post.createdAt)}
+          </time>
+        </>
+      )}
       {post.edited ? <span title="Edited">*</span> : null}
       {showDomain ? (
         <>

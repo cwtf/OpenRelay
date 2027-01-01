@@ -114,6 +114,8 @@ export type PostSummary = {
   /** Share of votes that are upvotes (0–1), when the site reports it. */
   upvoteRatio?: number;
   comments: number;
+  /** Linked HTML crosspost previews can omit the comment count. */
+  commentsUnknown?: true;
   nsfw: boolean;
   spoiler: boolean;
   stickied: boolean;

@@ -23,6 +23,7 @@ import { CommentRow, MoreRow, type CommentSwipe } from "../components/CommentRow
 import { BottomBar, DeleteSheet, ModActionsSheet } from "../components/Relay";
 import { Icon, type IconName } from "../components/Icon";
 import { openPostActions } from "../components/PostActions";
+import { Crosspost } from "../components/PostCard";
 import {
   inlineViewerItem,
   MediaFrame,
@@ -1183,6 +1184,8 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
     post && postRemoved && postRestore?.status === "done" && !postRestore.hidden && postRestore.post
       ? withArchivedPost(post, postRestore.post)
       : post;
+  // An HTML thread can omit the original supplied by the feed.
+  const original = shown?.crosspostParent ?? seed?.crosspostParent;
   // A removed post's "[removed]" body gives way to the restore bar.
   const body = postRemoved && shown === post ? undefined : shown?.body;
   const excerpt = !bodyLoaded && shown?.media.kind === "self" ? shown.excerpt : undefined;
@@ -1529,6 +1532,7 @@ export const PostScreen = ({ postId, seed, focus, chatThread }: PostScreenProps)
             {translation.status && <section className="post-selftext">{translation.status}</section>}
             {translation.belowShortcut && <section className="post-selftext">{translation.belowShortcut}</section>}
             {postRemoved ? restoreControl(shown.id) : null}
+            {original && <Crosspost original={original} />}
             {/* Relay's row of circles under the post: score, comments, reply,
                 share. View on Reddit lives in the post actions sheet. */}
             <div className="post-actions">
