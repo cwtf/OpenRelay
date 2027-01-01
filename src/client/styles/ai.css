@@ -83,7 +83,7 @@
 .ai-setup code { display: block; margin-top: 5px; user-select: all; }
 .ai-setup > * { flex: none; }
 .ai-setup label { font-weight: 550; font-size: calc(13px * var(--ts)); }
-.ai-setup input, .ai-setup select, .ai-compose input, .ai-compose textarea, .ai-compose select {
+.ai-setup input, .ai-setup select, .ai-compose input, .ai-compose textarea {
   border: 1px solid var(--outline);
   background: var(--surface-2);
   padding: 10px;
@@ -135,9 +135,10 @@
   overflow: auto;
   max-height: 55%;
 }
-.ai-compose textarea { resize: none; display: block; border: 0; padding: 4px; }
-.ai-compose select { font-size: calc(13px * var(--ts)); width: auto; padding: 6px; border: none; }
-.ai-send { height: 36px; width: 36px; }
+.ai-compose .ai-research input[type=checkbox] { width: auto; }
+.ai-compose textarea { min-width: 0; resize: none; display: block; border: 0; padding: 4px; }
+.ai-compose summary { cursor: pointer; font-size: calc(13px * var(--ts)); }
+.ai-send { margin-left: auto; height: 36px; width: 36px; }
 .ai-send:disabled { opacity: .45; cursor: default; }
 .ai-compose small { display: block; margin: 6px 2px 0; }
 @container (max-width: 330px) {

@@ -184,25 +184,81 @@ test("chat web search rejects invalid queries, empty results and cancellation wi
   assert.equal(searches, 3);
 });
 
+test("chat can escalate immediately or after a quick search without starting a second chat", async () => {
+  for (const quick of [false, true]) {
+    let runs = 0, calls = 0, searches = 0;
+    const result = await askAI(async system => {
+      assert.match(system, /DEEP_RESEARCH/);
+      return ++calls === 1 && quick ? "SEARCH: battery" : "DEEP_RESEARCH";
+    }, "Compare battery reports", [], thread, {
+      site: "Reddit", search: async () => { searches++; return []; },
+      read: () => assert.fail("no results"), progress() {},
+    }, signal, async () => {
+      runs++;
+      return { question: "Compare battery reports", answer: "Reviewed", sources: [] };
+    });
+    assert.equal(result.answer, "Reviewed");
+    assert.equal(searches, Number(quick));
+    assert.equal(runs, 1);
+  }
+});
+
+test("chat only escalates on an exact request and respects cancellation before research", async () => {
+  const lookup = { site: "Reddit", search: () => assert.fail(), read: () => assert.fail(), progress() {} };
+  const unexpected = () => assert.fail("unexpected research");
+  const result = await askAI(async () => "About DEEP_RESEARCH", "why", [], thread, lookup, signal, unexpected);
+  assert.equal(result.answer, "About DEEP_RESEARCH");
+  const job = new AbortController();
+  await assert.rejects(askAI(async () => { job.abort(); return "DEEP_RESEARCH"; },
+    "why", [], thread, lookup, job.signal, unexpected), { name: "AbortError" });
+  await askAI(async system => { assert.doesNotMatch(system, /DEEP_RESEARCH/); return "Answer"; },
+    "why", [], thread, lookup, signal);
+});
+
+test("automatic chat answers directly or reports missing results without repeated searches", async () => {
+  const queries = [];
+  const lookup = {
+    site: "Reddit", search: async q => { queries.push(q); return []; },
+    read: () => assert.fail("nothing to read"), progress: () => {},
+  };
+  const direct = await askAI(async () => "Hello", "Hi", [], null, lookup, signal);
+  assert.equal(direct.answer, "Hello");
+  assert.deepEqual(queries, []);
+  const result = await askAI(async system => system.includes("No related discussions") ? "None" : "SEARCH: battery",
+    "Find other battery posts", [], null, lookup, signal);
+  assert.equal(result.answer, "None");
+  assert.deepEqual(queries, ["battery"]);
+});
+
+test("automatic searches reject unrelated keywords and URLs before contacting the site", async () => {
+  for (const query of ["private detail", "https://example.com", "battery".repeat(30)]) {
+    await assert.rejects(askAI(async () => "SEARCH: " + query, "battery", [], null, {
+      site: "Reddit", search: () => assert.fail("unexpected search"),
+      read: () => assert.fail("unexpected read"), progress: () => {},
+    }, signal), /site search/);
+  }
+});
+
 test("research reads at most three distinct results and never model-provided destinations", async () => {
   const read = [];
   let calls = 0;
-  const result = await askAI(async () => ++calls === 1 ? '[1,1,"https://bad",99,0,2,3]' : "Found it [1]",
-    "why", [], null, {
-      query: "battery",
+  const result = await askAI(async () => ++calls === 1 ? 'SEARCH: battery' : calls === 2 ? '[1,1,"https://bad",99,0,2,3]' : "Found it [1]",
+    "battery", [], null, {
+      site: "Reddit",
       search: async q => { assert.equal(q, "battery"); return ["a","b","c","d"].map(id => ({ id, title: id })); },
       read: async id => { read.push(id); return { post: { ...thread.post, id }, comments: [] }; },
       progress: () => {},
     }, signal);
   assert.deepEqual(read, ["b", "a", "c"]);
   assert.equal(result.sources[0].post, "b");
-  assert.equal(calls, 2);
+  assert.equal(result.siteQuery, "battery");
+  assert.equal(calls, 3);
 });
 
 test("stopping research prevents later reads and provider calls", async () => {
   const job = new AbortController();
-  await assert.rejects(askAI(async () => { job.abort(); return "[0]"; }, "why", [], thread, {
-    query: "keyword", search: async () => [{ id: "other", title: "Related" }],
+  await assert.rejects(askAI(async system => { if (system.startsWith("Select")) job.abort(); return "SEARCH: keyword"; }, "keyword", [], thread, {
+    site: "Reddit", search: async () => [{ id: "other", title: "Related" }],
     read: () => assert.fail("read after cancellation"), progress: () => {},
   }, job.signal), { name: "AbortError" });
 });

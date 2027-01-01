@@ -33,6 +33,8 @@ const host = readerHost();
 const secrets = host.cloud?.secrets;
 const POSITION = "ai-button";
 const FULL = "ai-full";
+const AUTO_RESEARCH = "ai-auto-research";
+const AUTO_CONTEXT = "ai-auto-context";
 const WEB_SEARCH = "ai-web-search";
 const defaultConfig = (index: number): AIConfig => {
   const p = providers[index]!;
@@ -200,7 +202,10 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
   const [pending, setPending] = useState("");
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
-  const [scope, setScope] = useState<"thread" | "chat" | "search" | "deep" | "page">("thread");
+  const [allowResearch, setAllowResearch] = useState(() => readJson<boolean>(AUTO_RESEARCH, true) !== false);
+  const [researchPage, setResearchPage] = useState(false);
+  const options = useRef<HTMLDetailsElement>(null);
+  const [auto, setAuto] = useState(() => readJson<boolean>(AUTO_CONTEXT, true) !== false);
   const [onlyVisible, setOnlyVisible] = useState(false);
   const [sharePage, setSharePage] = useState(false);
   const [web, setWeb] = useState(() => readJson<boolean>(WEB_SEARCH, false) === true);
@@ -212,7 +217,6 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
   const savedRuns = () => storedKeys().filter(key => key.startsWith(archive))
     .map(key => readJson<Run | null>(key, null)).filter((run): run is Run => !!run?.state)
     .sort((a, b) => b.updated - a.updated);
-  const [search, setSearch] = useState("");
   const job = useRef<AbortController | null>(null);
   const panel = useRef<HTMLDialogElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -222,8 +226,9 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
   const layout = chatLayout(width, height, position);
   const visible = open && !hidden;
   const setup = !config || settings;
-  const mode = scope === "thread" && !postId ? "chat" : scope;
-  const webAvailable = !offlineMode && host.web && (mode === "chat" || mode === "thread" || mode === "deep");
+  const mode = listing && sharePage ? "page" : auto && postId ? "thread" : "chat";
+  const canResearch = auto && allowResearch && !offlineMode && mode !== "page";
+  const webAvailable = !offlineMode && host.web && mode !== "page";
 
   const toggleFull = () => {
     writeJson(FULL, !full);
@@ -250,10 +255,9 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
     setSharePage(false);
     setActive(undefined);
     setResume(undefined);
-    setSearch("");
     setQuestion("");
     setError("");
-    setScope("thread");
+    setResearchPage(false);
   };
 
   useEffect(() => {
@@ -267,8 +271,23 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
     return () => { ignore = true; };
   }, [open]);
   useEffect(() => () => job.current?.abort(), []);
+  useEffect(() => watchKey(AUTO_CONTEXT, value => {
+    if (value === false) stop();
+    setAuto(value !== false);
+  }), []);
+  useEffect(() => watchKey(AUTO_RESEARCH, value => {
+    if (value === false) stop();
+    setAllowResearch(value !== false);
+  }), []);
   useEffect(() => watchKey(WEB_SEARCH, value => setWeb(value === true)), []);
-  useEffect(() => { reset(); setLimits(defaults); setAIConnection(config ?? null); }, [config, archive]);
+  const budgetKey = "ai-limits:" + archive;
+  useEffect(() => {
+    reset();
+    const loadLimits = () => setLimits(readJson(budgetKey, defaults));
+    loadLimits();
+    setAIConnection(config ?? null);
+    return watchKey(budgetKey, loadLimits);
+  }, [config, budgetKey]);
   useEffect(() => {
     if (!personalizeRequest) return;
     stop();
@@ -279,8 +298,7 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
     setResume(undefined);
     setSharePage(false);
     setOnlyVisible(false);
-    setScope("thread");
-    setSearch("");
+    setResearchPage(false);
     setError("");
   }, [postId, pageKey]);
   useLayoutEffect(() => {
@@ -334,22 +352,19 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
   async function send(text: string, previous?: Run) {
     const value = text.trim();
     if (!config || job.current || !value) return;
-    const current = mode === "chat" || !postId ? null : thread.current;
-    const needsPage = mode === "page" || (mode === "deep" && sharePage && !previous);
+    const current = previous || !auto || !postId ? null : thread.current;
+    const needsPage = !previous && (mode === "page" || (canResearch && researchPage && listing));
     const captured = needsPage && listing ? page.current?.() : undefined;
     if (needsPage && !captured) {
       setError("Open a loaded feed, search results or a public profile section to share this page.");
       return;
     }
-    if (!previous && postId && mode !== "chat" && !current) {
-      setError("Wait for the discussion to load, or select Chat only.");
-      return;
-    }
-    if (mode === "search" && !search.trim()) {
-      setError("Enter the terms to search on " + site.name + ".");
+    if (!previous && auto && postId && !current) {
+      setError("Wait for the discussion to load, or turn off automatic sharing in Chat options.");
       return;
     }
     const controller = new AbortController();
+    if (options.current) options.current.open = false;
     job.current = controller;
     setActive(undefined);
     setResume(undefined);
@@ -373,16 +388,18 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
       }
       const lookup = async (q: string) => (await fetchSearch("Home", q, "relevance")).posts;
       const investigate = () => {
-        const run = { id: previous?.id ?? crypto.randomUUID(), limits, updated: Date.now(),
+        controller.signal.throwIfAborted();
+        const run = { id: previous?.id ?? crypto.randomUUID(), limits: previous?.limits ?? limits, updated: Date.now(),
           state: previous ? structuredClone(previous.state) : startResearch(value, current, captured ?? undefined) };
+        if (!previous && turns.length) run.state.previousQuestions = turns.slice(-2).map(t => t.question.slice(0, 400));
         const checkpoint = () => {
           if (controller.signal.aborted) return;
           setActive({ ...run, state: structuredClone(run.state) });
           setProgress(run.state.trace.at(-1) ?? "Starting research…");
-          if (limits.save) writeJson(archive + run.id, run);
+          if (run.limits.save) writeJson(archive + run.id, run);
         };
         checkpoint();
-        return runResearch(run.state, limits, {
+        return runResearch(run.state, run.limits, {
           web: browser && { search: browser.search, read: requestPage },
           model: (model, signal, output) => completion(host, { ...config, model: model || config.model }, signal, output),
           search: lookup, read: id => fetchPostToSave(id, "top", 80), checkpoint,
@@ -407,13 +424,13 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
         }, controller.signal);
       };
       const turn = mode === "page" ? await summarizePage(completion(host, config, controller.signal), value, captured!, onlyVisible) :
-        mode === "deep" ? await investigate() : await askAI(completion(host, config, controller.signal), value, turns, current,
-        mode === "search" ? {
-          query: search.trim(),
+        previous ? await investigate() : await askAI(completion(host, config, controller.signal), value, turns, current,
+        browser ? { webSearch: browser.search, progress: setProgress } : auto && !offlineMode ? {
+          site: site.name,
           search: lookup,
           read: id => fetchPostToSave(id, "top", 30),
           progress: setProgress,
-        } : browser ? { webSearch: browser.search, progress: setProgress } : null, controller.signal);
+        } : null, controller.signal, canResearch ? investigate : undefined);
       if (!controller.signal.aborted) {
         setActive(undefined);
         setTurns(old => [...old.slice(-49), turn]);
@@ -490,19 +507,20 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
           <div className="ai-log" ref={log} role="log">
             <button className="ai-link" onClick={() => { stop(); setSettings(true); }}>{config.provider} · {config.model} <Icon name="chevronDown" size={16} /></button>
             {!turns.length && !pending && !error && <div className="ai-intro">
-              <strong>{mode === "thread" ? "Ask about this thread" : mode === "search" ? "Investigate related posts" :
+              <strong>{mode === "thread" ? "Ask about this thread" :
                 mode === "page" ? "Ask about this page" : "Ask a question"}</strong>
               {site.name === "Reddit" && !offlineMode && (mode === "chat" || mode === "thread") && <>
                 <button onClick={() => showRecommendations("suggest")}>Find new subreddits<Icon name="chevronRight" size={16} /></button>
                 <button onClick={() => showRecommendations("personalize")}>Build a personalized Home feed<Icon name="chevronRight" size={16} /></button>
               </>}
-              {mode === "page" && <button onClick={() => setQuestion("Summarize the main stories and recurring themes on this page.")}>
+              {listing && <button onClick={() => { setSharePage(true); setQuestion("Summarize the main stories and recurring themes on this page."); }}>
                 Summarize this page<Icon name="chevronRight" size={16} /></button>}
               {mode === "thread" && ["What did the original poster say later?", "Where do people disagree?", "Which replies give first-hand evidence?"].map(q =>
                 <button key={q} onClick={() => setQuestion(q)}>{q}<Icon name="chevronRight" size={16} /></button>)}
             </div>}
             {turns.map((turn, i) => <div key={i}>
               <p className="ai-question">{turn.question}</p>
+              {turn.siteQuery && <small>{site.name} · {turn.siteQuery}</small>}
               {turn.webQuery && <small>DuckDuckGo · {turn.webQuery}</small>}
               <MarkdownContext.Provider value={{
                 onLink: href => { minimize(); nav.openLink(href); },
@@ -522,19 +540,7 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
                 onClick={() => cite(s)} title={s.quote}>[{s.number}] {s.author} · {s.snippet ? "Search result" : "Page"} · {s.title}</button>)}
               {turn.trace && <Trace entries={turn.trace} />}
             </div>)}
-            {mode === "deep" && !pending && <ResearchControls limits={limits} change={setLimits}
-              runs={active && !active.limits.save ? [active, ...savedRuns().filter(r => r.id !== active.id)] : savedRuns()}
-              open={run => {
-                if (run.state.result) setTurns(old => [...old.slice(-49), run.state.result!]);
-                else { setResume(run); setLimits(run.limits); setQuestion(run.state.question); setError(""); }
-              }}
-              forget={run => {
-                removeKey(archive + run.id);
-                if (active?.id === run.id) setActive(undefined);
-                if (resume?.id === run.id) setResume(undefined);
-                setLimits({ ...limits });
-              }} />}
-            {active && (pending || mode === "deep") && <>
+            {active && <>
               <small>~{active.state.tokens} tokens reserved
                 {active.state.cost > 0 && " · ~$" + active.state.cost.toFixed(4)}</small>
               <Trace entries={active.state.trace} />
@@ -552,47 +558,65 @@ export function AIChat({ open, setOpen, hidden, thread, postId, page, pageKey, l
             </section>}
             {error && <div className="ai-error" role="alert">{error}</div>}
           </div>
-          <form className="ai-compose" onSubmit={e => { e.preventDefault(); void send(question, resume); }}>
-            {resume && <small>Resuming saved evidence. Adjust limits above and send to continue.</small>}
-            {webAvailable && <>
-              <label className="ai-sharing"><input type="checkbox" checked={web} disabled={!!pending}
-                onChange={e => changeWeb(e.target.checked)} /> Search the web with DuckDuckGo</label>
-              {web && !pending && <small>Stays on until you turn it off. {mode === "deep" ? "Each page read asks first." :
-                "Searches may use recent questions" + (mode === "thread" ? " and the thread title" : "") + "."}{" "}
-                Snippets go to {config.provider}.{!host.nativeWeb && " Searches may appear in browser history."}</small>}
-            </>}
-            {mode === "page" && <label className="ai-sharing"><input type="checkbox" checked={onlyVisible}
-              onChange={e => setOnlyVisible(e.target.checked)} /> Only cards in view</label>}
-            {mode === "deep" && listing && !resume && <label className="ai-sharing"><input type="checkbox" checked={sharePage}
-              onChange={e => setSharePage(e.target.checked)} /> Share this page and allow feed pagination</label>}
-            {mode === "search" && <input type="search" aria-label="Search terms" maxLength={180} placeholder={"Search " + site.name + " for…"}
-              value={search} onChange={e => setSearch(e.target.value)} />}
-            <textarea aria-label="Chat message" placeholder={mode === "thread" ? "Ask about this thread…" : "Ask a question…"}
-              rows={2} maxLength={4000} value={question} onChange={e => { setResume(undefined); setQuestion(e.target.value); }}
-              onKeyDown={e => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault(); void send(question, resume);
-                }
-              }} />
-            <div className="ai-line">
-              <select aria-label="Chat context" value={mode} disabled={!!pending}
-                onChange={e => { setResume(undefined); setSharePage(false); setScope(e.target.value as typeof scope); setError(""); }}>
-                {postId && <option value="thread">This thread</option>}
-                {listing && <option value="page">This page</option>}
-                <option value="chat">Chat only</option>
-                {!offlineMode && <option value="search">Investigate</option>}
-                {!offlineMode && <option value="deep">Deep research</option>}
-              </select>
+          <div className="ai-compose">
+            <form className="ai-line" onSubmit={e => { e.preventDefault(); void send(question, resume); }}>
+              <textarea aria-label="Chat message" placeholder="Ask anything…"
+                rows={2} maxLength={4000} value={question} onChange={e => { setResume(undefined); setQuestion(e.target.value); }}
+                onKeyDown={e => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault(); void send(question, resume);
+                  }
+                }} />
               <button className="ai-send" disabled={!question.trim() || !!pending} aria-label="Send message"><Icon name="up" size={20} /></button>
-            </div>
+            </form>
+            {resume && <small>Resuming saved evidence. Adjust limits in Chat options and send to continue.</small>}
+            <details ref={options}>
+              <summary>Chat options</summary>
+              <label className="ai-sharing"><input type="checkbox" checked={auto} disabled={!!pending}
+                onChange={e => { setAuto(e.target.checked); writeJson(AUTO_CONTEXT, e.target.checked); }} />
+                {offlineMode ? "Automatically share the open thread" : "Automatically share the open thread and search " + site.name}</label>
+              <small>Recent chat can include earlier discussion details. Start a new chat to clear them.</small>
+              {!offlineMode && <>
+                <label className="ai-sharing"><input type="checkbox" checked={auto && allowResearch} disabled={!auto || !!pending}
+                  onChange={e => { setAllowResearch(e.target.checked); writeJson(AUTO_RESEARCH, e.target.checked); }} />
+                  Allow automatic deep research</label>
+                <small>Requires automatic sharing. Research can browse public feeds, discussions{site.name === "Reddit" && " and profiles"} over multiple paid calls.</small>
+              </>}
+              {webAvailable && <>
+                <label className="ai-sharing"><input type="checkbox" checked={web} disabled={!!pending}
+                  onChange={e => changeWeb(e.target.checked)} /> Search the web with DuckDuckGo</label>
+                {web && !pending && <small>Stays on until you turn it off. Page reads ask first. Searches may use recent questions and shared context. Snippets go to {config.provider}.{!host.nativeWeb && " Searches may appear in browser history."}</small>}
+              </>}
+              {mode === "page" && <label className="ai-sharing"><input type="checkbox" checked={onlyVisible}
+                onChange={e => setOnlyVisible(e.target.checked)} /> Only cards in view</label>}
+              {listing && !resume && <label className="ai-sharing"><input type="checkbox" checked={sharePage}
+                onChange={e => setSharePage(e.target.checked)} /> Share this page only</label>}
+              {listing && canResearch && !resume && <label className="ai-sharing"><input type="checkbox" checked={researchPage}
+                disabled={!!pending} onChange={e => setResearchPage(e.target.checked)} /> Share this page and allow feed pagination during research</label>}
+              {!offlineMode && !pending && <ResearchControls limits={resume?.limits ?? limits} change={value => {
+                  if (resume) setResume({ ...resume, limits: value });
+                  else { setLimits(value); writeJson(budgetKey, value); }
+                }}
+                runs={active && !active.limits.save ? [active, ...savedRuns().filter(r => r.id !== active.id)] : savedRuns()}
+                open={run => {
+                  if (run.state.result) setTurns(old => [...old.slice(-49), run.state.result!]);
+                  else { setSharePage(false); setResume(run); setQuestion(run.state.question); setError(""); }
+                }}
+                forget={run => {
+                  removeKey(archive + run.id);
+                  if (active?.id === run.id) setActive(undefined);
+                  if (resume?.id === run.id) setResume(undefined);
+                  setLimits({ ...limits });
+                }} />}
+            </details>
             <small>{mode === "page" ? "Shares page details and " + (onlyVisible ? "visible" : "up to 100 loaded") +
               " titles and excerpts with " + config.provider + ". No extra browsing." :
-              mode === "deep" ? "AI searches and browses " + site.name + ". Shares " +
-              (site.name === "Reddit" ? "public profiles, activity, " : "") + "feed and discussion excerpts" +
-              (postId && !resume ? " including this thread" : "") + " with " + config.provider + " over multiple calls." :
-              mode === "search" ? "Searches " + site.name + ". Shares result titles and up to 3 related threads" + (postId ? " plus this thread" : "") + " with " + config.provider + "." :
-              mode === "thread" ? "Shares post and loaded replies with " + config.provider + "." : "Sends recent chat to " + config.provider + "."}</small>
-          </form>
+              resume ? "Resumes research on " + site.name + " with " + config.provider + " using saved evidence." :
+              "Sends " + (mode === "thread" ? "this post, loaded replies and " : "") + "recent chat to " + config.provider + "." +
+              (webAvailable && web ? " Searches DuckDuckGo." : "") +
+              (canResearch ? " May research " + site.name + " across multiple paid calls." :
+                auto && !offlineMode && !web ? " May search " + site.name + " and share up to 3 related threads." : "")}</small>
+          </div>
         </>}
       </>}
       {config && !settings && recommendations && <Recommendations

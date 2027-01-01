@@ -18,6 +18,7 @@ export type Session = {
   question: string; candidates: Candidate[]; excerpts: Excerpt[]; searches: string[];
   rounds: number; tokens: number; cost: number; trace: string[]; notes: string[];
   searchAttempts: number; readAttempts: number;
+  previousQuestions?: string[];
   webQueries?: string[];
   page?: ChatPage; feeds?: Feed[]; pageChecked?: boolean; threadTitle?: string;
   histories?: History[];
@@ -425,6 +426,7 @@ export async function runResearch(state: Session, limits: Limits, tools: Tools, 
   }
 
   const question = state.question;
+  const previousQuestions = state.previousQuestions;
   const advance = () => {
     state.phase = state.phase === "Scout" ? "Skeptic" : "Writer";
   };
@@ -435,7 +437,7 @@ export async function runResearch(state: Session, limits: Limits, tools: Tools, 
       "Independently seek counterexamples, newer reports and missing perspectives. ";
     const raw = await call(role + planner + (tools.profiles ? profileInstructions : "") + (tools.web ? webInstructions : ""), {
       webQueries: tools.web ? state.webQueries : undefined,
-      question, searches: state.searches, notes: state.notes.slice(-4), recentActivity: state.trace.slice(-6),
+      question, previousQuestions, searches: state.searches, notes: state.notes.slice(-4), recentActivity: state.trace.slice(-6),
       searchesLeft: 5 - state.searchAttempts, readsLeft: 9 - state.readAttempts,
       page: state.pageChecked ? pageInfo(state) : { kind: pageInfo(state).kind, listingShared: !!state.page },
       feeds: state.feeds?.map(({ sub, sort, timeframe, after }, index) => ({ index, sub, sort, timeframe, more: !!after })),
@@ -465,7 +467,7 @@ export async function runResearch(state: Session, limits: Limits, tools: Tools, 
     state.draft = (await call(instructions + "Answer from these excerpts only. Cite every claim with [label] using actual numbers. " +
       "Distinguish conflicting reports and acknowledge sampling limitations. For profiles, attribute only the user's own text to them, " +
       "never a parent post's title or other people's replies. Report the scope of the sample.", {
-        question, page: pageInfo(state), evidence,
+        question, previousQuestions, page: pageInfo(state), evidence,
         histories: state.histories?.map(({ after, ...request }) => ({ ...request, more: !!after })),
       }, 2048)).slice(0, 10000);
     state.phase = "Reviewer";
@@ -475,7 +477,7 @@ export async function runResearch(state: Session, limits: Limits, tools: Tools, 
   const check = await call(instructions + 'Audit each claim in the draft against the original excerpts. Correct errors and remove unsupported claims. ' +
     'Return JSON only {"findings":[{"claim":"one concise plain text finding without labels","label":1,"quote":"exact supporting substring"}],"limitations":"evidence gaps"}. ' +
     "Keep conflicting accounts separate. Only use exact quotes of at least 8 characters from the corresponding text or title.",
-    { question, draft: state.draft, evidence }, 3072);
+    { question, previousQuestions, draft: state.draft, evidence }, 3072);
   signal.throwIfAborted();
   let review;
   try { review = parseJSON(check); } catch { /* Invalid reviews must not publish the unchecked draft. */ }

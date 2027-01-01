@@ -71,6 +71,9 @@ try {
       }
       calls.push({ url, headers: await request.allHeaders(), body: request.postDataJSON() });
       const system = calls.at(-1).body.instructions;
+      const lastMessage = calls.at(-1).body.input.at(-1).content;
+      if (system.includes("DEEP_RESEARCH") && /Compare both reports|Check web guide|Research u\/test_op/.test(lastMessage))
+        return route.fulfill({ json: { output: [{ content: [{ type: "output_text", text: "DEEP_RESEARCH" }] }] } });
       if (system.startsWith("Write one short web search query") || system.includes("Use the supplied web snippets")) {
         const data = JSON.parse(calls.at(-1).body.input.at(-1).content);
         const row = data.records?.find(record => record.type === "web snippet");
@@ -118,7 +121,7 @@ try {
           "```js", "const mode = 'LTE';", "```", "",
           "[Details](https://example.org/) ![Photo](https://i.redd.it/test.png) [Unsafe](javascript:alert)",
         ].join("\n") :
-        calls.length === 2 ? "[0]" : "There was a conflicting report [3].";
+        calls.length === 2 ? "SEARCH: battery" : system.startsWith("Select up to") ? "[0]" : "There was a conflicting report [3].";
       return route.fulfill({ json: { output: [{ content: [{ type: "output_text", text }] }] } });
     }
     if (url.host === "www.reddit.com" && request.method() === "POST") {
@@ -247,13 +250,12 @@ try {
   await page.keyboard.press("Escape");
   await button("Enter full screen").waitFor();
   assert.deepEqual(queries, []);
-  await app.getByLabel("Chat context").selectOption("search");
-  await app.getByLabel("Search terms").fill("LTE battery");
+  assert.equal(await app.getByLabel("Chat context").count(), 0);
   await input.fill("Do other people agree?");
   await button("Send message").click();
   await app.getByText("There was a conflicting report [3].").waitFor();
-  assert.deepEqual(queries, ["LTE battery"]);
-  assert.match(calls[2].body.input.at(-1).content, /did not improve/);
+  assert.deepEqual(queries, ["battery"]);
+  assert.match(calls[3].body.input.at(-1).content, /did not improve/);
   await button("Minimize AI chat").click();
   assert.equal(await button("Translation settings").count(), 0);
   // Dual pane keeps the post open while changing preferences from the feed.
@@ -301,31 +303,31 @@ try {
   }
   await translateFromMenu();
   await comment.getByText("J’ai essayé la LTE.").waitFor();
-  assert.equal(calls.length, 4);
-  assert.deepEqual(JSON.parse(calls[3].body.input[0].content), { title: "", body: "I tried LTE overnight." });
+  assert.equal(calls.length, 5);
+  assert.deepEqual(JSON.parse(calls[4].body.input[0].content), { title: "", body: "I tried LTE overnight." });
   await comment.locator(".comment-head").getByRole("button", { name: "Show original" }).click();
   await comment.getByText("I tried LTE overnight.").waitFor();
   await translateFromMenu();
   await comment.getByText("J’ai essayé la LTE.").waitFor();
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 5);
   await postShortcut.click();
   await app.getByText("Une question de batterie", { exact: true }).waitFor();
   await app.getByText("Ma batterie se vide la nuit.", { exact: true }).waitFor();
-  assert.deepEqual(JSON.parse(calls[4].body.input[0].content), { title: post.title, body: post.selftext });
+  assert.deepEqual(JSON.parse(calls[5].body.input[0].content), { title: post.title, body: post.selftext });
   await inSettings(async () => {
     assert.equal(await language.inputValue(), "fr");
     await both.click();
   });
   await comment.getByText("I tried LTE overnight.").waitFor();
   await comment.getByText("J’ai essayé la LTE.").waitFor();
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 6);
   await page.screenshot({ path: resolve(out, "ai-translation.png") });
   await comment.getByRole("button", { name: "Comment actions" }).click();
   await app.locator(".sheet-item", { hasText: "Reply" }).click();
   const reply = app.getByRole("textbox", { name: "Reply" });
   await reply.fill("try LTE at night?");
   await button("AI Assist").click();
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 6);
   await button("Rewrite").click();
   await button("Apply").waitFor();
   assert.deepEqual(JSON.parse(calls.at(-1).body.input[0].content), { draft: "try LTE at night?" });
@@ -419,7 +421,8 @@ try {
   await app.getByText("My battery did not improve.", { exact: true }).first().waitFor();
   await fab.click();
   await app.getByText("There was a conflicting report [3].").waitFor();
-  await app.getByLabel("Chat context").selectOption("deep");
+  await app.getByText("Chat options", { exact: true }).click();
+  assert.equal(await app.getByLabel("Deep research", { exact: true }).count(), 0);
   await app.getByText(/Research settings/).click();
   await app.getByLabel("Tool rounds").fill("2");
   await app.getByLabel("Save sessions on this device").check();
@@ -435,14 +438,15 @@ try {
     assert.equal(await both.isChecked(), true);
   });
   await fab.click();
-  await app.getByLabel("Chat context").selectOption("deep");
+  await app.getByText("Chat options", { exact: true }).click();
+  await app.getByText(/Research settings · 2 rounds/).waitFor();
   await app.locator(".ai-run").getByText("Resume").click();
   await button("Send message").click();
   await app.getByText("A reader tried LTE. [3]").waitFor();
   assert.equal(reviews, 2);
-  assert.deepEqual(queries, ["LTE battery", "overnight battery"]);
+  assert.deepEqual(queries, ["battery", "overnight battery"]);
   await button("New chat").click();
-  await app.getByLabel("Chat context").selectOption("deep");
+  await app.getByText("Chat options", { exact: true }).click();
   await app.locator(".ai-run").getByText("View").click();
   await app.getByText("A reader tried LTE. [3]").waitFor();
   await app.locator(".ai-run").getByText("Delete").click();
@@ -486,7 +490,8 @@ try {
   assert.equal(calls.length, count);
   await button("New chat").click();
   for (const mode of ["chat", "thread"]) {
-    await app.getByLabel("Chat context").selectOption(mode);
+    await app.getByText("Chat options", { exact: true }).click();
+    await app.getByLabel(/Automatically share/).setChecked(mode === "thread");
     assert.equal(await web.isChecked(), true);
     const before = calls.length;
     await input.fill("Find the latest advice " + mode);
@@ -503,9 +508,7 @@ try {
   }
   assert.deepEqual(webQueries.slice(3), ["battery advice", "battery advice"]);
   assert.deepEqual(articles, ["https://docs.example.org/guide"]);
-  await app.getByLabel("Chat context").selectOption("search");
-  assert.equal(await web.count(), 0);
-  await app.getByLabel("Chat context").selectOption("chat");
+
   assert.equal(await web.isChecked(), true);
   const feedTab = await context.newPage();
   feedTab.setDefaultTimeout(6500);
@@ -515,24 +518,37 @@ try {
     const feed = await frame;
     await feed.locator("article.post").first().waitFor();
     await feed.locator(".ai-button").click();
-    await feed.getByLabel("Chat context").selectOption("deep");
-    assert.equal(await feed.getByLabel(/Share this page/).isChecked(), false);
+    await feed.getByText("Chat options", { exact: true }).click();
+    assert.equal(await feed.getByLabel(/allow feed pagination/).isChecked(), false);
     const feedWeb = feed.getByLabel("Search the web with DuckDuckGo");
     // A fresh reader inherits the choice. Turning it off updates the original tab too.
     assert.equal(await feedWeb.isChecked(), name === "Home");
     if (name === "Home") {
       await feedWeb.uncheck();
-      await app.waitForFunction(() => !document.querySelector(".ai-compose .ai-sharing input").checked,
-        undefined, { polling: 50 });
+      await app.waitForFunction(input => !input.checked, await web.elementHandle());
       assert.equal(await web.isChecked(), false);
+      await app.getByText("Chat options", { exact: true }).click();
+      await app.getByLabel(/Automatically share/).uncheck();
       const before = calls.length;
       await app.getByLabel("Chat message").fill("Answer without a search");
       await button("Send message").click();
       await app.locator(".ai-answer").last().getByText(/There was a conflicting report/).waitFor();
       assert.equal(calls.length, before + 1);
       assert.equal(webQueries.length, 5);
+      assert.equal(calls.at(-1).body.input.at(-1).content, "Answer without a search");
+      assert.doesNotMatch(calls.at(-1).body.instructions, /SEARCH:/);
+      await app.getByText("Chat options", { exact: true }).click();
+      await app.getByLabel(/Automatically share/).check();
+      await app.getByLabel("Allow automatic deep research").uncheck();
+      await app.getByLabel("Chat message").fill("Compare both reports");
+      await button("Send message").click();
+      await app.locator(".ai-answer").nth(3).waitFor();
+      assert.doesNotMatch(calls.at(-1).body.instructions, /DEEP_RESEARCH/);
+      assert.match(calls.at(-1).body.instructions, /SEARCH:/);
+      await app.getByText("Chat options", { exact: true }).click();
+      await app.getByLabel("Allow automatic deep research").check();
     }
-    await feed.getByLabel("Chat context").selectOption("page");
+    await feed.getByLabel("Share this page only").check();
     await feed.getByLabel("Only cards in view").check();
     await feed.getByRole("button", { name: "Summarize this page" }).click();
     const before = listingRequests;
@@ -545,7 +561,8 @@ try {
     assert.equal(listingRequests, before);
     assert.equal(await feed.locator(".ai-answer").getByRole("button", { name: /\[1\] View post/ }).count(), 1);
     if (name === "test") {
-      await feed.getByLabel("Chat context").selectOption("deep");
+      await feed.getByText("Chat options", { exact: true }).click();
+      await feed.getByLabel("Share this page only").uncheck();
       await feed.getByLabel("Chat message").fill("Research u/test_op");
       await feed.getByRole("button", { name: "Send message" }).click();
       await feed.getByText("The profile mentions batteries. [1]").waitFor();
